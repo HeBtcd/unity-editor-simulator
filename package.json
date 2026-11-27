@@ -1,0 +1,8 @@
+{
+  "name": "com.hebtcd.editor-simulator",
+  "displayName": "Editor Simulator",
+  "version": "0.1.0",
+  "license": "MIT",
+  "unity": "2022.3",
+  "description": "Drive an EditorWindow's UI Toolkit tree from code or from a file channel: read its elements as data, and give them the inputs a hand gives, drags included."
+}
