@@ -1,0 +1,10 @@
+{
+  "name": "HeBtcd.EditorSimulator",
+  "rootNamespace": "HeBtcd.EditorSimulator",
+  "references": [],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "autoReferenced": false
+}
