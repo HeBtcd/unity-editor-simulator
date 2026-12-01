@@ -194,7 +194,7 @@ namespace HeBtcd.EditorSimulator
                 case RequestOp.Project:
                     return ExecuteProject(root, (ProjectRequest)request, sessionBefore);
                 case RequestOp.Release:
-                    return ExecuteRelease(root);
+                    return ExecuteRelease(root, (ReleaseRequest)request, sessionBefore);
                 case RequestOp.Repaint:
                     return ExecuteRepaint(root);
                 case RequestOp.RecordStart:
@@ -213,54 +213,63 @@ namespace HeBtcd.EditorSimulator
         SimulatorResponse ExecuteFind(VisualElement root, FindRequest req, SessionState sessionBefore)
         {
             var start = root;
-            if (req.Under != null && !TryResolveElement(root, req.Under, out start, out var addrRefusal))
-                return SimulatorResponse.Refused(addrRefusal, sessionBefore);
+            GateRefusal addrRefusal = null;
+            var resolved = req.Under == null || TryResolveElement(root, req.Under, out start, out addrRefusal);
 
-            var matches = new List<JsonValue>();
-            var elements = start.Query<VisualElement>().ToList();
-            for (var i = 0; i < elements.Count; i++)
+            var candidates = new List<ElementFact>();
+            if (resolved)
             {
-                var e = elements[i];
-                if (req.Cls != null && !e.ClassListContains(req.Cls)) continue;
-                if (req.Type != null && !string.Equals(e.GetType().Name, req.Type, StringComparison.Ordinal)) continue;
-                if (req.Name != null && !string.Equals(e.name, req.Name, StringComparison.Ordinal)) continue;
+                var elements = start.Query<VisualElement>().ToList();
+                for (var i = 0; i < elements.Count; i++)
+                {
+                    var e = elements[i];
+                    if (req.Cls != null && !e.ClassListContains(req.Cls)) continue;
+                    if (req.Type != null && !string.Equals(e.GetType().Name, req.Type, StringComparison.Ordinal)) continue;
+                    if (req.Name != null && !string.Equals(e.name, req.Name, StringComparison.Ordinal)) continue;
 
-                var userData = ReadData(e.userData);
-                var carried = ReadCarried(e);
-                if (req.Data != null && !MatchesDataFilter(userData, carried, req.Data)) continue;
-
-                matches.Add(BuildElementFact(root, e, userData, carried).ToJson());
+                    var userData = ReadData(e.userData);
+                    var carried = ReadCarried(e);
+                    candidates.Add(BuildElementFact(root, e, userData, carried));
+                }
             }
 
-            var data = new JsonObjectBuilder()
-                .Set("els", JsonValue.FromArray(matches))
-                .BuildDictionary();
-            return SimulatorResponse.Ok(data, ReadSessionState(root));
+            var observation = new FindObservation(addrRefusal, candidates);
+            var decision = Kernel.DecideFind(req, observation);
+            var evidence = new InteractionEvidence(
+                req,
+                sessionBefore,
+                decision,
+                Array.Empty<EffectReceipt>(),
+                ReadSessionState(root));
+            return Kernel.ProjectAnswerResponse(evidence);
         }
 
         SimulatorResponse ExecuteItems(VisualElement root, ItemsRequest req, SessionState sessionBefore)
         {
-            if (!TryResolveElement(root, req.At, out var el, out var addrRefusal))
-                return SimulatorResponse.Refused(addrRefusal, sessionBefore);
-
-            if (!(el is BaseVerticalCollectionView view))
-            {
-                return SimulatorResponse.Refused(
-                    new GateRefusal(RefusalReason.NotCollectionView, detail: "Element at '" + req.At.Raw + "' is not a BaseVerticalCollectionView."),
-                    sessionBefore);
-            }
-
+            GateRefusal addrRefusal = null;
+            var resolved = TryResolveElement(root, req.At, out var el, out addrRefusal);
+            var isCollectionView = resolved && el is BaseVerticalCollectionView;
             var items = new List<JsonValue>();
-            if (view.itemsSource != null)
+
+            if (isCollectionView)
             {
-                foreach (var item in view.itemsSource)
-                    items.Add(ReadData(item) ?? JsonValue.Null);
+                var view = (BaseVerticalCollectionView)el;
+                if (view.itemsSource != null)
+                {
+                    foreach (var item in view.itemsSource)
+                        items.Add(ReadData(item) ?? JsonValue.Null);
+                }
             }
 
-            var data = new JsonObjectBuilder()
-                .Set("items", JsonValue.FromArray(items))
-                .BuildDictionary();
-            return SimulatorResponse.Ok(data, ReadSessionState(root));
+            var observation = new ItemsObservation(addrRefusal, isCollectionView, items);
+            var decision = Kernel.DecideItems(req, observation);
+            var evidence = new InteractionEvidence(
+                req,
+                sessionBefore,
+                decision,
+                Array.Empty<EffectReceipt>(),
+                ReadSessionState(root));
+            return Kernel.ProjectAnswerResponse(evidence);
         }
 
         SimulatorResponse ExecuteScroll(VisualElement root, ScrollRequest req, SessionState sessionBefore)
@@ -383,89 +392,282 @@ namespace HeBtcd.EditorSimulator
 
         SimulatorResponse ExecuteEvent(VisualElement root, EventRequest req, SessionState sessionBefore)
         {
-            if (!TryResolveElement(root, req.At, out var el, out var addrRefusal))
-                return SimulatorResponse.Refused(addrRefusal, sessionBefore);
-
-            var keyCode = KeyCode.None;
-            if (req.EventType == EventKind.Key)
+            var resolved = TryResolveElement(root, req.At, out var el, out var addrRefusal);
+            GateFacts facts = null;
+            if (resolved)
             {
-                if (!Enum.TryParse(req.Key, ignoreCase: false, out keyCode))
+                if (req.EventType == EventKind.Key && !Enum.TryParse(req.Key, ignoreCase: false, out KeyCode _))
                     return SimulatorResponse.ParseError("invalid_key_code", "/key", "Unknown UnityEngine.KeyCode '" + req.Key + "'.");
+
+                var requestedPoint = ResolveRequestedPoint(el, req.Point, req.LocalPoint);
+                facts = CollectGateFacts(root, el, requestedPoint);
             }
 
-            var requestedPoint = ResolveRequestedPoint(el, req.Point, req.LocalPoint);
-            var requiresFocus = req.EventType == EventKind.Key || req.EventType == EventKind.Text;
+            var observation = new EventObservation(
+                sessionBefore,
+                addrRefusal,
+                facts?.Visibility,
+                facts != null && facts.HitPresent,
+                facts != null && facts.HitIsTargetOrDescendant,
+                facts?.HitAddressUnderRoot,
+                facts?.HitTypeIfExternal,
+                facts != null && facts.FocusedIsTargetOrDescendant);
+            var decision = Kernel.DecideEvent(req, observation);
 
-            if (!Gate(root, el, requiresFocus, requestedPoint, out var at, out var picked, out var gateRefusal))
-                return SimulatorResponse.Refused(gateRefusal, ReadSessionState(root));
-
-            var usesCapture = req.EventType == EventKind.Down
-                || req.EventType == EventKind.Up
-                || req.EventType == EventKind.Hover
-                || req.EventType == EventKind.Move
-                || req.EventType == EventKind.DragUpdated
-                || req.EventType == EventKind.DragPerform;
-            var cap = usesCapture ? Captured(root) : null;
-            var to = cap ?? picked ?? el;
-            var atVec = ToVector2(at);
-            var mods = ToUnityModifiers(req.Mods);
-            var builder = new JsonObjectBuilder();
-
-            switch (req.EventType)
+            if (decision.Kind == DecisionKind.Refuse)
             {
-                case EventKind.Click:
-                    Click(to, atVec, req.Button, req.ClickCount, mods);
-                    break;
-                case EventKind.Down:
-                    PressPointerButton(req.Button);
-                    Send(to, PointerDownEvent.GetPooled(Img(EventType.MouseDown, atVec, req.Button, 1, mods)));
-                    if (to is IMGUIContainer icDown) SendImgui(icDown, EventType.MouseDown, atVec, req.Button, 1, mods);
-                    break;
-                case EventKind.Up:
-                    ReleasePointerButton(req.Button);
-                    Send(to, PointerUpEvent.GetPooled(Img(EventType.MouseUp, atVec, req.Button, 1, mods)));
-                    if (to is IMGUIContainer icUp) SendImgui(icUp, EventType.MouseUp, atVec, req.Button, 1, mods);
-                    break;
-                case EventKind.Key:
-                    Send(el.panel.focusController.focusedElement as VisualElement,
-                        KeyDownEvent.GetPooled('\0', keyCode, mods));
-                    break;
-                case EventKind.Text:
+                var sessionAfterRefusal = ReadSessionState(root);
+                var refusalEvidence = new InteractionEvidence(
+                    req,
+                    sessionBefore,
+                    decision,
+                    Array.Empty<EffectReceipt>(),
+                    sessionAfterRefusal);
+                return Kernel.ProjectEventResponse(refusalEvidence);
+            }
+
+            var effects = decision.Kind == DecisionKind.Admit
+                ? ((AdmitDecision)decision).Effects
+                : Array.Empty<SimulatorEffect>();
+            var receipts = new List<EffectReceipt>(effects.Count);
+            VisualElement effectTarget = null;
+
+            for (var i = 0; i < effects.Count; i++)
+            {
+                var effect = effects[i];
+                VisualElement target = null;
+                string visualModeBefore = null;
+                string visualModeAfter = null;
+                var includeDragFacts = IsDragEffect(effect.Kind);
+
+                try
                 {
-                    var focused = el.panel.focusController.focusedElement as VisualElement;
-                    for (var i = 0; i < req.Text.Length; i++)
-                        Send(focused, KeyDownEvent.GetPooled(req.Text[i], KeyCode.None, mods));
+                    if (includeDragFacts) visualModeBefore = DragAndDrop.visualMode.ToString();
+                    if (effectTarget == null) effectTarget = ResolveEffectTarget(root, req, el, effect);
+                    target = effectTarget;
+                    Perform(target, effect);
+                    if (includeDragFacts) visualModeAfter = DragAndDrop.visualMode.ToString();
+                    receipts.Add(EffectReceipt.Performed(
+                        effect,
+                        BuildEffectFacts(root, effect, target, visualModeBefore, visualModeAfter)));
+                }
+                catch (Exception ex)
+                {
+                    ex = UnwrapInvocation(ex);
+                    if (includeDragFacts)
+                    {
+                        try { visualModeAfter = DragAndDrop.visualMode.ToString(); }
+                        catch (Exception) { visualModeAfter = null; }
+                    }
+                    receipts.Add(EffectReceipt.UnknownOutcome(
+                        effect,
+                        ex.GetType().Name,
+                        ex.Message,
+                        BuildEffectFacts(root, effect, target, visualModeBefore, visualModeAfter)));
                     break;
                 }
-                case EventKind.Wheel:
+            }
+
+            var sessionAfter = ReadSessionState(root);
+            var evidence = new InteractionEvidence(req, sessionBefore, decision, receipts, sessionAfter);
+
+            return Kernel.ProjectEventResponse(evidence);
+        }
+
+        sealed class GateFacts
+        {
+            public VisibilityInput Visibility;
+            public VisibilityCheckResult VisibilityResult;
+            public VisualElement Picked;
+            public bool HitPresent;
+            public bool HitIsTargetOrDescendant;
+            public string HitAddressUnderRoot;
+            public string HitTypeIfExternal;
+            public bool FocusedIsTargetOrDescendant;
+        }
+
+        static GateFacts CollectGateFacts(VisualElement root, VisualElement element, Vec2F? requestedPoint)
+        {
+            var panel = element.panel;
+
+            var ancestors = new List<VisibilityAncestor>();
+            for (var a = element; a != null; a = a.hierarchy.parent)
+            {
+                var s = a.resolvedStyle;
+                if (s != null)
                 {
-                    var ev = Img(EventType.ScrollWheel, atVec, 0, 1, mods);
-                    ev.delta = new Vector2(req.Dx, req.Dy);
-                    Send(to, WheelEvent.GetPooled(ev));
+                    ancestors.Add(new VisibilityAncestor(
+                        s.display == DisplayStyle.None,
+                        s.visibility == Visibility.Hidden,
+                        s.opacity));
+                }
+            }
+
+            var clips = new List<RectF>();
+            for (var a = element.hierarchy.parent; a != null; a = a.hierarchy.parent)
+            {
+                if (a == root)
+                    clips.Add(ToRectF(a.worldBound));
+                else if (a is ScrollView sv)
+                    clips.Add(ToRectF(sv.contentViewport.worldBound));
+                else if (a.style.overflow.value == Overflow.Hidden)
+                    clips.Add(ToRectF(a.worldBound));
+            }
+
+            var facts = new GateFacts
+            {
+                Visibility = new VisibilityInput(
+                    hasPanel: panel != null,
+                    ancestorChain: ancestors,
+                    targetWorldBound: ToRectF(element.worldBound),
+                    clipRects: clips,
+                    requestedWorldPoint: requestedPoint,
+                    enabledInHierarchy: element.enabledInHierarchy)
+            };
+            facts.VisibilityResult = GateMath.CheckVisibility(facts.Visibility);
+            if (!facts.VisibilityResult.IsOk)
+                return facts;
+
+            facts.Picked = panel.Pick(ToVector2(facts.VisibilityResult.ResolvedPoint));
+            facts.HitPresent = facts.Picked != null;
+            facts.HitIsTargetOrDescendant = facts.HitPresent && (facts.Picked == element || Under(facts.Picked, element));
+            if (facts.HitPresent && !facts.HitIsTargetOrDescendant)
+            {
+                if (Under(facts.Picked, root))
+                    facts.HitAddressUnderRoot = Address(root, facts.Picked);
+                else
+                    facts.HitTypeIfExternal = facts.Picked.GetType().Name;
+            }
+
+            var focused = panel.focusController?.focusedElement as VisualElement;
+            facts.FocusedIsTargetOrDescendant = focused != null && (focused == element || Under(focused, element));
+            return facts;
+        }
+
+        VisualElement ResolveEffectTarget(VisualElement root, EventRequest req, VisualElement requested, SimulatorEffect effect)
+        {
+            var panel = requested.panel;
+            var picked = effect.TargetRule == EffectTargetRule.FocusedElement
+                ? null
+                : panel.Pick(ToVector2(effect.Point));
+            switch (effect.TargetRule)
+            {
+                case EffectTargetRule.HitOrRequested:
+                    return picked ?? requested;
+                case EffectTargetRule.CaptureOrHitOrRequested:
+                    var capture = IsCaptureEvent(req) ? Captured(root) : null;
+                    return capture ?? picked ?? requested;
+                case EffectTargetRule.FocusedElement:
+                    return panel.focusController?.focusedElement as VisualElement ?? requested;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(effect), "Unsupported effect target rule: " + effect.TargetRule);
+            }
+        }
+
+        static bool IsCaptureEvent(EventRequest req) =>
+            req.EventType == EventKind.Down
+            || req.EventType == EventKind.Up
+            || req.EventType == EventKind.Hover
+            || req.EventType == EventKind.Move
+            || req.EventType == EventKind.DragUpdated
+            || req.EventType == EventKind.DragPerform;
+
+        static bool IsDragEffect(EffectKind kind) =>
+            kind == EffectKind.DragUpdated
+            || kind == EffectKind.DragPerform
+            || kind == EffectKind.SetDragVisualModeNone
+            || kind == EffectKind.ResetDragPayload;
+
+        static IReadOnlyDictionary<string, JsonValue> BuildEffectFacts(
+            VisualElement root,
+            SimulatorEffect effect,
+            VisualElement target,
+            string visualModeBefore,
+            string visualModeAfter)
+        {
+            var builder = new JsonObjectBuilder()
+                .Set("effect", effect.Kind.ToString())
+                .Set("targetRule", effect.TargetRule.ToString())
+                .Set("point", effect.Point.ToJson());
+            if (target != null)
+            {
+                builder.Set("targetType", target.GetType().Name);
+                if (Under(target, root)) builder.Set("target", Address(root, target));
+            }
+            if (visualModeBefore != null) builder.Set("dragVisualModeBefore", visualModeBefore);
+            if (visualModeAfter != null) builder.Set("dragVisualModeAfter", visualModeAfter);
+            return builder.BuildDictionary();
+        }
+
+        static Exception UnwrapInvocation(Exception ex) =>
+            ex is TargetInvocationException tie && tie.InnerException != null ? tie.InnerException : ex;
+
+        void Perform(VisualElement target, SimulatorEffect effect)
+        {
+            if (target == null) throw new InvalidOperationException("Effect target resolution produced no VisualElement.");
+
+            var at = ToVector2(effect.Point);
+            var mods = ToUnityModifiers(effect.Mods);
+            switch (effect.Kind)
+            {
+                case EffectKind.PointerDown:
+                {
+                    var button = (PointerButtonEffect)effect;
+                    if (button.UpdatesPointerDeviceState) PressPointerButton(button.Button);
+                    Send(target, PointerDownEvent.GetPooled(Img(EventType.MouseDown, at, button.Button, button.ClickCount, mods)));
+                    if (target is IMGUIContainer icDown) SendImgui(icDown, EventType.MouseDown, at, button.Button, button.ClickCount, mods);
                     break;
                 }
-                case EventKind.Hover:
-                case EventKind.Move:
-                    Send(to, PointerMoveEvent.GetPooled(Img(EventType.MouseMove, atVec, 0, 1, mods)));
-                    if (to is IMGUIContainer icMove) SendImgui(icMove, EventType.MouseMove, atVec, 0, 1, mods);
+                case EffectKind.PointerUp:
+                {
+                    var button = (PointerButtonEffect)effect;
+                    if (button.UpdatesPointerDeviceState) ReleasePointerButton(button.Button);
+                    Send(target, PointerUpEvent.GetPooled(Img(EventType.MouseUp, at, button.Button, button.ClickCount, mods)));
+                    if (target is IMGUIContainer icUp) SendImgui(icUp, EventType.MouseUp, at, button.Button, button.ClickCount, mods);
                     break;
-                case EventKind.DragUpdated:
-                    DragAndDrop.visualMode = DragAndDropVisualMode.None;
-                    Fire(to, atVec, DragUpdatedEvent.GetPooled(Img(EventType.DragUpdated, atVec, 0, 1, mods)));
-                    builder.Set("mode", DragAndDrop.visualMode.ToString());
+                }
+                case EffectKind.Click:
+                {
+                    var click = (ClickEffect)effect;
+                    Send(target, ClickEvent.GetPooled(Img(EventType.MouseUp, at, click.Button, click.ClickCount, mods)));
                     break;
-                case EventKind.DragPerform:
+                }
+                case EffectKind.Key:
+                {
+                    var key = (KeyEffect)effect;
+                    if (!Enum.TryParse(key.KeyCodeName, ignoreCase: false, out KeyCode keyCode))
+                        throw new ArgumentException("Unknown UnityEngine.KeyCode '" + key.KeyCodeName + "'.", nameof(effect));
+                    Send(target, KeyDownEvent.GetPooled(key.Character, keyCode, mods));
+                    break;
+                }
+                case EffectKind.Wheel:
+                {
+                    var wheel = (WheelEffect)effect;
+                    var delta = new Vector2((float)wheel.Dx, (float)wheel.Dy);
+                    var ev = Img(EventType.ScrollWheel, at, 0, 1, mods);
+                    ev.delta = delta;
+                    Send(target, WheelEvent.GetPooled(ev));
+                    break;
+                }
+                case EffectKind.PointerMove:
+                    Send(target, PointerMoveEvent.GetPooled(Img(EventType.MouseMove, at, 0, 1, mods)));
+                    if (target is IMGUIContainer icMove) SendImgui(icMove, EventType.MouseMove, at, 0, 1, mods);
+                    break;
+                case EffectKind.SetDragVisualModeNone:
                     DragAndDrop.visualMode = DragAndDropVisualMode.None;
-                    Fire(to, atVec, DragPerformEvent.GetPooled(Img(EventType.DragPerform, atVec, 0, 1, mods)));
-                    builder.Set("mode", DragAndDrop.visualMode.ToString());
+                    break;
+                case EffectKind.DragUpdated:
+                    Fire(target, at, DragUpdatedEvent.GetPooled(Img(EventType.DragUpdated, at, 0, 1, mods)));
+                    break;
+                case EffectKind.DragPerform:
+                    Fire(target, at, DragPerformEvent.GetPooled(Img(EventType.DragPerform, at, 0, 1, mods)));
+                    break;
+                case EffectKind.ResetDragPayload:
                     DragAndDrop.PrepareStartDrag();
                     break;
                 default:
-                    throw new ArgumentOutOfRangeException(nameof(req), "Unsupported event kind: " + req.EventType);
+                    throw new ArgumentOutOfRangeException(nameof(effect), "Unsupported effect kind: " + effect.Kind);
             }
-
-            builder.Set("at", at.ToJson());
-            return SimulatorResponse.Ok(builder.BuildDictionary(), ReadSessionState(root));
         }
 
         SimulatorResponse ExecuteMenu(VisualElement root, MenuRequest req, SessionState sessionBefore)
@@ -579,51 +781,81 @@ namespace HeBtcd.EditorSimulator
             return SimulatorResponse.Ok(data, ReadSessionState(root));
         }
 
-        SimulatorResponse ExecuteRelease(VisualElement root)
+        SimulatorResponse ExecuteRelease(VisualElement root, ReleaseRequest req, SessionState sessionBefore)
         {
-            var released = new List<JsonValue>();
-
-            if (Carrying())
-            {
-                DragAndDrop.PrepareStartDrag();
-                released.Add(JsonValue.FromString("drag"));
-            }
-
-            if (_pressedButtons.Count > 0)
-            {
-                var sorted = _pressedButtons.ToArray();
-                Array.Sort(sorted);
-                for (var i = 0; i < sorted.Length; i++)
-                {
-                    ReleasePointerButton(sorted[i]);
-                    released.Add(JsonValue.FromString("button:" + sorted[i]));
-                }
-                _pressedButtons.Clear();
-            }
-
             var captured = CapturedWithPointerId(root, out var capturedPointerId);
-            if (captured != null)
+            var captureLabel = captured != null
+                ? (Under(captured, root) ? Address(root, captured) : captured.GetType().Name)
+                : null;
+            var pressed = new List<int>(_pressedButtons);
+            var observation = new ReleaseObservation(
+                Carrying(),
+                pressed,
+                captured != null,
+                captureLabel,
+                GUIUtility.hotControl != 0);
+
+            var decision = Kernel.DecideRelease(req, observation);
+            var effects = decision.Kind == DecisionKind.Admit
+                ? ((AdmitDecision)decision).Effects
+                : Array.Empty<SimulatorEffect>();
+            var receipts = new List<EffectReceipt>(effects.Count);
+
+            for (var i = 0; i < effects.Count; i++)
             {
-                var addr = Under(captured, root) ? Address(root, captured) : captured.GetType().Name;
-                var upPoint = captured.worldBound.center;
-                if (float.IsNaN(upPoint.x) || float.IsNaN(upPoint.y))
-                    upPoint = Vector2.zero;
-                Send(captured, PointerUpEvent.GetPooled(Img(EventType.MouseUp, upPoint)));
-                if (Captured(root) != null && _releasePointer != null && root.panel != null)
-                    _releasePointer.Invoke(null, new object[] { root.panel, capturedPointerId });
-                released.Add(JsonValue.FromString("pointer@" + addr));
+                var effect = effects[i];
+                try
+                {
+                    PerformReleaseEffect(root, effect, capturedPointerId);
+                    receipts.Add(EffectReceipt.Performed(effect));
+                }
+                catch (Exception ex)
+                {
+                    ex = UnwrapInvocation(ex);
+                    receipts.Add(EffectReceipt.UnknownOutcome(effect, ex.GetType().Name, ex.Message));
+                    break;
+                }
             }
 
-            if (GUIUtility.hotControl != 0)
-            {
-                GUIUtility.hotControl = 0;
-                released.Add(JsonValue.FromString("imgui"));
-            }
+            var evidence = new InteractionEvidence(
+                req,
+                sessionBefore,
+                decision,
+                receipts,
+                ReadSessionState(root));
+            return Kernel.ProjectReleaseResponse(evidence);
+        }
 
-            var data = new JsonObjectBuilder()
-                .Set("released", JsonValue.FromArray(released))
-                .BuildDictionary();
-            return SimulatorResponse.Ok(data, ReadSessionState(root));
+        void PerformReleaseEffect(VisualElement root, SimulatorEffect effect, int capturedPointerId)
+        {
+            switch (effect.Kind)
+            {
+                case EffectKind.ResetDragPayload:
+                    DragAndDrop.PrepareStartDrag();
+                    break;
+                case EffectKind.ReleasePointerButtonState:
+                    ReleasePointerButton(((ReleasePointerButtonStateEffect)effect).Button);
+                    break;
+                case EffectKind.ReleasePointerCapture:
+                {
+                    var captured = Captured(root);
+                    if (captured == null)
+                        throw new InvalidOperationException("Observed pointer capture no longer exists.");
+
+                    var upPoint = captured.worldBound.center;
+                    if (float.IsNaN(upPoint.x) || float.IsNaN(upPoint.y))
+                        upPoint = Vector2.zero;
+                    Send(captured, PointerUpEvent.GetPooled(Img(EventType.MouseUp, upPoint)));
+                    if (Captured(root) != null && _releasePointer != null && root.panel != null)
+                        _releasePointer.Invoke(null, new object[] { root.panel, capturedPointerId });
+                    break;
+                }
+                case EffectKind.ClearImguiHotControl:
+                    GUIUtility.hotControl = 0;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(effect), "Unsupported release effect kind: " + effect.Kind);
+            }
         }
 
         SimulatorResponse ExecuteRepaint(VisualElement root)
@@ -739,74 +971,25 @@ namespace HeBtcd.EditorSimulator
             out VisualElement picked,
             out GateRefusal refusal)
         {
-            picked = null;
-            var panel = element.panel;
-
-            var ancestors = new List<VisibilityAncestor>();
-            for (var a = element; a != null; a = a.hierarchy.parent)
-            {
-                var s = a.resolvedStyle;
-                if (s != null)
-                {
-                    ancestors.Add(new VisibilityAncestor(
-                        s.display == DisplayStyle.None,
-                        s.visibility == Visibility.Hidden,
-                        s.opacity));
-                }
-            }
-
-            var clips = new List<RectF>();
-            for (var a = element.hierarchy.parent; a != null; a = a.hierarchy.parent)
-            {
-                if (a == root)
-                    clips.Add(ToRectF(a.worldBound));
-                else if (a is ScrollView sv)
-                    clips.Add(ToRectF(sv.contentViewport.worldBound));
-                else if (a.style.overflow.value == Overflow.Hidden)
-                    clips.Add(ToRectF(a.worldBound));
-            }
-
-            var visInput = new VisibilityInput(
-                hasPanel: panel != null,
-                ancestorChain: ancestors,
-                targetWorldBound: ToRectF(element.worldBound),
-                clipRects: clips,
-                requestedWorldPoint: requestedPoint,
-                enabledInHierarchy: element.enabledInHierarchy);
-
-            var vis = GateMath.CheckVisibility(visInput);
-            if (!vis.IsOk)
+            var facts = CollectGateFacts(root, element, requestedPoint);
+            if (!facts.VisibilityResult.IsOk)
             {
                 at = default(Vec2F);
-                refusal = vis.Refusal;
+                picked = null;
+                refusal = facts.VisibilityResult.Refusal;
                 return false;
             }
 
-            at = vis.ResolvedPoint;
-            picked = panel.Pick(ToVector2(at));
-            var hitPresent = picked != null;
-            var hitIsTargetOrDescendant = hitPresent && (picked == element || Under(picked, element));
-            string hitAddr = null;
-            string hitType = null;
-            if (hitPresent && !hitIsTargetOrDescendant)
-            {
-                if (Under(picked, root))
-                    hitAddr = Address(root, picked);
-                else
-                    hitType = picked.GetType().Name;
-            }
-
-            var focused = panel.focusController?.focusedElement as VisualElement;
-            var focusedOk = focused != null && (focused == element || Under(focused, element));
-
+            at = facts.VisibilityResult.ResolvedPoint;
+            picked = facts.Picked;
             refusal = GateMath.CheckHitAndFocus(
                 at: at,
-                hitPresent: hitPresent,
-                hitIsTargetOrDescendant: hitIsTargetOrDescendant,
-                hitAddressUnderRoot: hitAddr,
-                hitTypeIfExternal: hitType,
+                hitPresent: facts.HitPresent,
+                hitIsTargetOrDescendant: facts.HitIsTargetOrDescendant,
+                hitAddressUnderRoot: facts.HitAddressUnderRoot,
+                hitTypeIfExternal: facts.HitTypeIfExternal,
                 requiresFocus: requiresFocus,
-                focusedIsTargetOrDescendant: focusedOk);
+                focusedIsTargetOrDescendant: facts.FocusedIsTargetOrDescendant);
 
             return refusal == null;
         }
@@ -994,33 +1177,6 @@ namespace HeBtcd.EditorSimulator
             for (var i = 0; i < list.Count; i++)
                 items.Add(JsonValue.FromString(list[i]));
             return JsonValue.FromArray(items);
-        }
-
-        static bool MatchesDataFilter(JsonValue data, IReadOnlyList<string> carried, string expected)
-        {
-            if (data != null)
-            {
-                if (data.Kind == JsonKind.String && string.Equals(data.StringValue, expected, StringComparison.Ordinal))
-                    return true;
-                if (data.Kind == JsonKind.Array)
-                {
-                    for (var i = 0; i < data.ArrayValue.Count; i++)
-                    {
-                        var item = data.ArrayValue[i];
-                        if (item.Kind == JsonKind.String && string.Equals(item.StringValue, expected, StringComparison.Ordinal))
-                            return true;
-                    }
-                }
-            }
-            if (carried != null)
-            {
-                for (var i = 0; i < carried.Count; i++)
-                {
-                    if (string.Equals(carried[i], expected, StringComparison.Ordinal))
-                        return true;
-                }
-            }
-            return false;
         }
 
         SessionState ReadSessionState(VisualElement root)
