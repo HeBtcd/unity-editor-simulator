@@ -1,0 +1,12 @@
+{
+  "name": "HeBtcd.EditorSimulator.Samples.DrivableWindow",
+  "rootNamespace": "HeBtcd.EditorSimulator.Samples",
+  "references": [
+    "HeBtcd.EditorSimulator"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "autoReferenced": true
+}

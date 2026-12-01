@@ -419,6 +419,15 @@
       },
       "additionalProperties": false
     },
+    "RecordSettleRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "record.settle" }
+      },
+      "additionalProperties": false
+    },
     "RecordStopRequest": {
       "type": "object",
       "required": ["op"],
@@ -454,6 +463,7 @@
         { "$ref": "#/$defs/ReleaseRequest" },
         { "$ref": "#/$defs/RepaintRequest" },
         { "$ref": "#/$defs/RecordStartRequest" },
+        { "$ref": "#/$defs/RecordSettleRequest" },
         { "$ref": "#/$defs/RecordStopRequest" },
         { "$ref": "#/$defs/SnapshotRequest" }
       ]

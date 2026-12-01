@@ -19,7 +19,8 @@ namespace HeBtcd.EditorSimulator.Core.Tests
             Run("CanonicalJson_EscapingAndNumbers", CanonicalJson_EscapingAndNumbers);
             Run("CanonicalJson_RejectsNonFinite", CanonicalJson_RejectsNonFinite);
             Run("CanonicalJson_StrictParserRejections", CanonicalJson_StrictParserRejections);
-            Run("Protocol_All15OpsValid", Protocol_All15OpsValid);
+            Run("Protocol_All16OpsValid", Protocol_All16OpsValid);
+            Run("Protocol_OpInventoryMatchesSchema", Protocol_OpInventoryMatchesSchema);
             Run("Protocol_All10EventTypesValid", Protocol_All10EventTypesValid);
             Run("Protocol_RejectsUnknownFieldsAndBadTypes", Protocol_RejectsUnknownFieldsAndBadTypes);
             Run("Protocol_RejectsZeroDeltaWheelExplicitly", Protocol_RejectsZeroDeltaWheelExplicitly);
@@ -36,6 +37,18 @@ namespace HeBtcd.EditorSimulator.Core.Tests
             Run("ChannelLog_Utf8ByteOffsetsAndCrlf", ChannelLog_Utf8ByteOffsetsAndCrlf);
             Run("ChannelLog_ErrorHandlingAndTruncation", ChannelLog_ErrorHandlingAndTruncation);
             Run("Contracts_SchemasValidJsonAndClean", Contracts_SchemasValidJsonAndClean);
+            Run("Kernel_ClickLowersToOrderedPointerEffects", Kernel_ClickLowersToOrderedPointerEffects);
+            Run("Kernel_DownUsesCaptureTargetRule", Kernel_DownUsesCaptureTargetRule);
+            Run("Kernel_TextLowersOneKeyEffectPerCharacter", Kernel_TextLowersOneKeyEffectPerCharacter);
+            Run("Kernel_RefusalsAdmitNoEffects", Kernel_RefusalsAdmitNoEffects);
+            Run("Kernel_RefusalPrecedenceAndMissingVisibility", Kernel_RefusalPrecedenceAndMissingVisibility);
+            Run("Kernel_EvidenceDefensiveCopiesReceipts", Kernel_EvidenceDefensiveCopiesReceipts);
+            Run("Kernel_EventResponseProjectsEvidence", Kernel_EventResponseProjectsEvidence);
+            Run("Kernel_FindFiltersFactsAndAnswers", Kernel_FindFiltersFactsAndAnswers);
+            Run("Kernel_FindProjectsAnswerEvidence", Kernel_FindProjectsAnswerEvidence);
+            Run("Kernel_ReleaseLowersObservedSessionIntoOrderedEffects", Kernel_ReleaseLowersObservedSessionIntoOrderedEffects);
+            Run("Kernel_ReleaseProjectsPerformedReceipts", Kernel_ReleaseProjectsPerformedReceipts);
+            Run("Kernel_ItemsAnswersOrRefusesCollection", Kernel_ItemsAnswersOrRefusesCollection);
 
             Console.WriteLine("Core.Tests summary: " + _passed + " passed, " + _failed + " failed.");
             if (_failed > 0)
@@ -182,7 +195,7 @@ namespace HeBtcd.EditorSimulator.Core.Tests
             AssertEqual("max_depth_exceeded", depthErr.Code, "max_depth_exceeded code");
         }
 
-        static void Protocol_All15OpsValid()
+        static void Protocol_All16OpsValid()
         {
             var validJson = new[]
             {
@@ -205,6 +218,7 @@ namespace HeBtcd.EditorSimulator.Core.Tests
                 "{\"op\":\"release\"}",
                 "{\"op\":\"repaint\"}",
                 "{\"op\":\"record.start\",\"dir\":\"C:/tmp/walk\"}",
+                "{\"op\":\"record.settle\"}",
                 "{\"op\":\"record.stop\"}",
                 "{\"op\":\"snapshot\"}",
                 "{\"id\":\"snap-1\",\"op\":\"snapshot\",\"path\":\"C:/tmp/s.png\",\"includeElements\":true}"
@@ -642,6 +656,348 @@ namespace HeBtcd.EditorSimulator.Core.Tests
 
             var trunc = ChannelLog.FrameCompleteLines(new byte[5], 10);
             Assert(!trunc.IsOk && trunc.ErrorCode == "cursor_beyond_eof", "truncated file explicit cursor_beyond_eof");
+        }
+
+        static void Protocol_OpInventoryMatchesSchema()
+        {
+            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+            var simSchema = File.ReadAllText(Path.Combine(repoRoot, "contracts", "simulator.schema.json"));
+            var parsedSim = CanonicalJson.Parse(simSchema);
+            var defs = parsedSim.ObjectValue["$defs"].ObjectValue;
+
+            var schemaOps = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var kv in defs)
+            {
+                if (!kv.Key.EndsWith("Request", StringComparison.Ordinal)) continue;
+                if (!kv.Value.ObjectValue.TryGetValue("properties", out var props)) continue;
+                if (!props.ObjectValue.TryGetValue("op", out var opSchema)) continue;
+                if (!opSchema.ObjectValue.TryGetValue("const", out var opConst)) continue;
+                schemaOps.Add(opConst.StringValue);
+            }
+
+            var implementationOps = new HashSet<string>(StringComparer.Ordinal);
+            foreach (RequestOp op in Enum.GetValues(typeof(RequestOp)))
+                implementationOps.Add(WireNameForTest(op));
+
+            AssertEqual(implementationOps.Count, schemaOps.Count,
+                "op count mismatch; implementation=<" + string.Join(",", implementationOps) + "> schema=<" + string.Join(",", schemaOps) + ">");
+            foreach (var op in implementationOps)
+                Assert(schemaOps.Contains(op), "schema is missing op '" + op + "'");
+            foreach (var op in schemaOps)
+                Assert(implementationOps.Contains(op), "implementation is missing schema op '" + op + "'");
+        }
+
+        static string WireNameForTest(RequestOp op)
+        {
+            switch (op)
+            {
+                case RequestOp.Find: return "find";
+                case RequestOp.Items: return "items";
+                case RequestOp.Scroll: return "scroll";
+                case RequestOp.Pick: return "pick";
+                case RequestOp.Select: return "select";
+                case RequestOp.Carry: return "carry";
+                case RequestOp.Event: return "event";
+                case RequestOp.Menu: return "menu";
+                case RequestOp.Hierarchy: return "hierarchy";
+                case RequestOp.Project: return "project";
+                case RequestOp.Release: return "release";
+                case RequestOp.Repaint: return "repaint";
+                case RequestOp.RecordStart: return "record.start";
+                case RequestOp.RecordSettle: return "record.settle";
+                case RequestOp.RecordStop: return "record.stop";
+                case RequestOp.Snapshot: return "snapshot";
+                default: throw new ArgumentOutOfRangeException(nameof(op), op, "Add the wire name for this new RequestOp.");
+            }
+        }
+
+
+        static EventRequest EventReq(
+            EventKind kind,
+            string key = null,
+            string text = null,
+            int button = 0,
+            int clickCount = 1,
+            InputModifiers mods = InputModifiers.None)
+        {
+            return new EventRequest(
+                JsonValue.FromInt(1), JsonValue.FromObject(new Dictionary<string, JsonValue>()), ElementAddress.Root,
+                kind, null, null, mods, button, clickCount, key, text, 0f, 1f);
+        }
+
+        static EventObservation Obs(
+            SessionState session = null,
+            bool enabled = true,
+            bool hidden = false,
+            bool hitTarget = true,
+            bool focused = true,
+            GateRefusal resolution = null)
+        {
+            var ancestors = hidden
+                ? new[] { new VisibilityAncestor(true, false, 1f) }
+                : new VisibilityAncestor[0];
+            return new EventObservation(
+                session ?? SessionState.Empty,
+                resolution,
+                new VisibilityInput(true, ancestors, new RectF(10, 10, 40, 20), new[] { new RectF(0, 0, 100, 100) }, null, enabled),
+                true,
+                hitTarget,
+                hitTarget ? null : "0.1",
+                null,
+                focused);
+        }
+
+        static AdmitDecision Admit(KernelDecision decision)
+        {
+            var admit = decision as AdmitDecision;
+            Assert(admit != null, "expected AdmitDecision, got " + decision.GetType().Name);
+            return admit;
+        }
+
+        static RefusalDecision Refusal(KernelDecision decision)
+        {
+            var refusal = decision as RefusalDecision;
+            Assert(refusal != null, "expected RefusalDecision, got " + decision.GetType().Name);
+            return refusal;
+        }
+
+        static void Kernel_ClickLowersToOrderedPointerEffects()
+        {
+            var mods = InputModifiers.Control | InputModifiers.Shift;
+            var admit = Admit(Kernel.DecideEvent(EventReq(EventKind.Click, button: 1, clickCount: 2, mods: mods), Obs()));
+            AssertEqual(3, admit.Effects.Count, "click effect count");
+            AssertEqual(EffectKind.PointerDown, admit.Effects[0].Kind, "click first effect");
+            AssertEqual(EffectKind.PointerUp, admit.Effects[1].Kind, "click second effect");
+            AssertEqual(EffectKind.Click, admit.Effects[2].Kind, "click third effect");
+            for (var i = 0; i < 3; i++)
+            {
+                AssertEqual(EffectTargetRule.HitOrRequested, admit.Effects[i].TargetRule, "click target rule " + i);
+                AssertEqual(new Vec2F(30, 20), admit.Effects[i].Point, "resolved center point " + i);
+                AssertEqual(mods, admit.Effects[i].Mods, "click mods " + i);
+            }
+            var down = (PointerButtonEffect)admit.Effects[0];
+            var up = (PointerButtonEffect)admit.Effects[1];
+            var click = (ClickEffect)admit.Effects[2];
+            AssertEqual(1, down.Button, "down button");
+            AssertEqual(1, up.Button, "up button");
+            AssertEqual(1, click.Button, "click button");
+            AssertEqual(2, down.ClickCount, "down clickCount");
+            AssertEqual(2, up.ClickCount, "up clickCount");
+            AssertEqual(2, click.ClickCount, "click clickCount");
+        }
+
+        static void Kernel_DownUsesCaptureTargetRule()
+        {
+            var admit = Admit(Kernel.DecideEvent(EventReq(EventKind.Down, clickCount: 99), Obs()));
+            AssertEqual(1, admit.Effects.Count, "down effect count");
+            AssertEqual(EffectTargetRule.CaptureOrHitOrRequested, admit.Effects[0].TargetRule, "down target rule");
+            AssertEqual(1, ((PointerButtonEffect)admit.Effects[0]).ClickCount, "down synthesizes clickCount 1");
+        }
+
+        static void Kernel_TextLowersOneKeyEffectPerCharacter()
+        {
+            var admit = Admit(Kernel.DecideEvent(EventReq(EventKind.Text, text: "abc"), Obs()));
+            AssertEqual(3, admit.Effects.Count, "text effect count");
+            for (var i = 0; i < 3; i++)
+            {
+                var key = admit.Effects[i] as KeyEffect;
+                Assert(key != null, "text effect must be KeyEffect");
+                AssertEqual("abc"[i], key.Character, "character " + i);
+                AssertEqual("None", key.KeyCodeName, "text keycode");
+                AssertEqual(EffectTargetRule.FocusedElement, key.TargetRule, "text target rule");
+            }
+        }
+
+        static void Kernel_RefusalsAdmitNoEffects()
+        {
+            AssertEqual(RefusalReason.SessionActive, Refusal(Kernel.DecideEvent(EventReq(EventKind.Click), Obs(session: new SessionState(true, false, null, false)))).Refusal.Reason, "session refusal");
+            AssertEqual(RefusalReason.Hidden, Refusal(Kernel.DecideEvent(EventReq(EventKind.Click), Obs(hidden: true))).Refusal.Reason, "hidden refusal");
+            AssertEqual(RefusalReason.Disabled, Refusal(Kernel.DecideEvent(EventReq(EventKind.Click), Obs(enabled: false))).Refusal.Reason, "disabled refusal");
+            AssertEqual(RefusalReason.Covered, Refusal(Kernel.DecideEvent(EventReq(EventKind.Click), Obs(hitTarget: false))).Refusal.Reason, "covered refusal");
+            AssertEqual(RefusalReason.Unfocused, Refusal(Kernel.DecideEvent(EventReq(EventKind.Key, key: "Return"), Obs(focused: false))).Refusal.Reason, "unfocused refusal");
+        }
+
+        static void Kernel_RefusalPrecedenceAndMissingVisibility()
+        {
+            var req = EventReq(EventKind.Click);
+            var resolution = new GateRefusal(RefusalReason.InvalidAddress, detail: "unresolved test target");
+            var activeDrag = new SessionState(true, false, null, false);
+
+            AssertEqual(RefusalReason.SessionActive,
+                Refusal(Kernel.DecideEvent(req, Obs(session: activeDrag, hidden: true, resolution: resolution))).Refusal.Reason,
+                "session refusal precedes resolution refusal");
+            AssertEqual(RefusalReason.InvalidAddress,
+                Refusal(Kernel.DecideEvent(req, Obs(hidden: true, resolution: resolution))).Refusal.Reason,
+                "resolution refusal precedes visibility refusal");
+
+            var missingVisibility = new EventObservation(SessionState.Empty, null, null, true, true, null, null, true);
+            AssertEqual(RefusalReason.Detached,
+                Refusal(Kernel.DecideEvent(req, missingVisibility)).Refusal.Reason,
+                "missing visibility facts refuse instead of throwing");
+        }
+
+        static void Kernel_EvidenceDefensiveCopiesReceipts()
+        {
+            var effect = new PointerMoveEffect(EffectTargetRule.HitOrRequested, new Vec2F(1, 1), InputModifiers.None);
+            var facts = new Dictionary<string, JsonValue> { ["at"] = new Vec2F(1, 1).ToJson() };
+            var receipt = EffectReceipt.Performed(effect, facts);
+            facts["mutated"] = JsonValue.True;
+            Assert(!receipt.Facts.ContainsKey("mutated"), "receipt facts are copied");
+
+            var effects = new List<SimulatorEffect> { effect };
+            var decision = new AdmitDecision(effects);
+            effects.Clear();
+            AssertEqual(1, decision.Effects.Count, "decision effects are copied");
+
+            var receipts = new List<EffectReceipt> { receipt };
+            var evidence = new InteractionEvidence(EventReq(EventKind.Move), SessionState.Empty, decision, receipts, SessionState.Empty);
+            receipts.Clear();
+            AssertEqual(1, evidence.Receipts.Count, "evidence receipt copy");
+            Assert(ReferenceEquals(receipt, evidence.Receipts[0]), "evidence retains receipt instance");
+        }
+
+
+        static void Kernel_EventResponseProjectsEvidence()
+        {
+            var req = EventReq(EventKind.Click);
+            var decision = Kernel.DecideEvent(req, Obs());
+            var admit = Admit(decision);
+            var receipts = new List<EffectReceipt>();
+            for (var i = 0; i < admit.Effects.Count; i++)
+                receipts.Add(EffectReceipt.Performed(admit.Effects[i]));
+
+            var okEvidence = new InteractionEvidence(req, SessionState.Empty, decision, receipts, SessionState.Empty);
+            var ok = Kernel.ProjectEventResponse(okEvidence) as SimulatorResponse.OkResponse;
+            Assert(ok != null, "complete receipts project to ok response");
+            AssertEqual("[30,20]", CanonicalJson.Write(ok.Data["at"]), "response point projects admitted effect point");
+
+            var incomplete = new InteractionEvidence(req, SessionState.Empty, decision, new List<EffectReceipt> { receipts[0] }, SessionState.Empty);
+            var error = Kernel.ProjectEventResponse(incomplete) as SimulatorResponse.RuntimeErrorResponse;
+            Assert(error != null, "missing receipts project to runtime_error response");
+            AssertEqual("effect_failure", error.Code, "missing receipt error code");
+        }
+
+
+        static ElementFact Fact(string at, string name, string type, string[] cls = null, JsonValue data = null, string[] drag = null)
+        {
+            return new ElementFact(
+                at, name, type, cls, new RectF(0, 0, 10, 10), true, "Flex", 1f, true,
+                "Position", false, false, null, null, null, null, data, drag);
+        }
+
+        static FindRequest FindReq(string cls = null, string type = null, string name = null, string data = null)
+        {
+            return new FindRequest(JsonValue.FromInt(1), JsonValue.FromObject(new Dictionary<string, JsonValue>()), cls, type, name, data, null);
+        }
+
+        static void Kernel_FindFiltersFactsAndAnswers()
+        {
+            var save = Fact("0.0", "save", "Button", new[] { "unity-button", "primary" }, data: JsonValue.FromString("dirty"));
+            var text = Fact("0.1", "label", "Label", new[] { "unity-label" }, drag: new[] { "dirty" });
+            var other = Fact("0.2", "other", "Button", new[] { "unity-button" });
+            var candidates = new[] { save, text, other };
+
+            var byName = Kernel.DecideFind(FindReq(name: "save"), new FindObservation(null, candidates)) as AnswerDecision;
+            Assert(byName != null, "find by name answers");
+            AssertEqual(1, byName.Value.ObjectValue["els"].ArrayValue.Count, "name match count");
+
+            var byClsType = Kernel.DecideFind(FindReq(cls: "primary", type: "Button"), new FindObservation(null, candidates)) as AnswerDecision;
+            AssertEqual(1, byClsType.Value.ObjectValue["els"].ArrayValue.Count, "class/type match count");
+
+            var byData = Kernel.DecideFind(FindReq(data: "dirty"), new FindObservation(null, candidates)) as AnswerDecision;
+            AssertEqual(2, byData.Value.ObjectValue["els"].ArrayValue.Count, "data/carried match count");
+
+            var refusal = new GateRefusal(RefusalReason.InvalidAddress, detail: "bad under");
+            var refused = Kernel.DecideFind(FindReq(), new FindObservation(refusal, candidates)) as RefusalDecision;
+            Assert(refused != null, "resolution refusal wins");
+            AssertEqual(RefusalReason.InvalidAddress, refused.Refusal.Reason, "find refusal reason");
+        }
+
+        static void Kernel_FindProjectsAnswerEvidence()
+        {
+            var req = FindReq(name: "save");
+            var decision = Kernel.DecideFind(req, new FindObservation(null, new[] { Fact("0.0", "save", "Button") }));
+            var evidence = new InteractionEvidence(req, SessionState.Empty, decision, new List<EffectReceipt>(), SessionState.Empty);
+            var response = Kernel.ProjectAnswerResponse(evidence) as SimulatorResponse.OkResponse;
+            Assert(response != null, "answer evidence projects to ok");
+            AssertEqual(1, response.Data["els"].ArrayValue.Count, "projected els count");
+
+            var wrong = new InteractionEvidence(req, SessionState.Empty, new AdmitDecision(new List<SimulatorEffect>()), new List<EffectReceipt>(), SessionState.Empty);
+            var error = Kernel.ProjectAnswerResponse(wrong) as SimulatorResponse.RuntimeErrorResponse;
+            Assert(error != null, "non-answer decision projects runtime error");
+            AssertEqual("query_projection_error", error.Code, "projection error code");
+        }
+
+
+        static ReleaseRequest ReleaseReq()
+        {
+            return new ReleaseRequest(JsonValue.FromInt(1), JsonValue.FromObject(new Dictionary<string, JsonValue>()));
+        }
+
+        static void Kernel_ReleaseLowersObservedSessionIntoOrderedEffects()
+        {
+            var decision = Kernel.DecideRelease(
+                ReleaseReq(),
+                new ReleaseObservation(true, new[] { 2, 0 }, true, "0.1", true)) as AdmitDecision;
+            Assert(decision != null, "release admits effects");
+            AssertEqual(5, decision.Effects.Count, "release effect count");
+            AssertEqual(EffectKind.ResetDragPayload, decision.Effects[0].Kind, "drag first");
+            AssertEqual(0, ((ReleasePointerButtonStateEffect)decision.Effects[1]).Button, "buttons sorted first");
+            AssertEqual(2, ((ReleasePointerButtonStateEffect)decision.Effects[2]).Button, "buttons sorted second");
+            AssertEqual("0.1", ((ReleasePointerCaptureEffect)decision.Effects[3]).Label, "capture label");
+            AssertEqual(EffectKind.ClearImguiHotControl, decision.Effects[4].Kind, "imgui last");
+
+            var empty = Kernel.DecideRelease(ReleaseReq(), new ReleaseObservation(false, new int[0], false, null, false)) as AdmitDecision;
+            Assert(empty != null && empty.Effects.Count == 0, "idle release admits no effects");
+        }
+
+        static void Kernel_ReleaseProjectsPerformedReceipts()
+        {
+            var req = ReleaseReq();
+            var decision = Kernel.DecideRelease(req, new ReleaseObservation(true, new[] { 1 }, true, "0.2", true));
+            var admit = (AdmitDecision)decision;
+            var receipts = new List<EffectReceipt>();
+            for (var i = 0; i < admit.Effects.Count; i++) receipts.Add(EffectReceipt.Performed(admit.Effects[i]));
+            var evidence = new InteractionEvidence(req, SessionState.Empty, decision, receipts, SessionState.Empty);
+            var ok = Kernel.ProjectReleaseResponse(evidence) as SimulatorResponse.OkResponse;
+            Assert(ok != null, "performed release projects ok");
+            var released = ok.Data["released"].ArrayValue;
+            AssertEqual(4, released.Count, "released count");
+            AssertEqual("drag", released[0].StringValue, "drag label");
+            AssertEqual("button:1", released[1].StringValue, "button label");
+            AssertEqual("pointer@0.2", released[2].StringValue, "pointer label");
+            AssertEqual("imgui", released[3].StringValue, "imgui label");
+
+            var missing = new InteractionEvidence(req, SessionState.Empty, decision, new List<EffectReceipt>(), SessionState.Empty);
+            var error = Kernel.ProjectReleaseResponse(missing) as SimulatorResponse.RuntimeErrorResponse;
+            Assert(error != null, "missing release receipt projects runtime error");
+            AssertEqual("effect_failure", error.Code, "release projection failure code");
+        }
+
+
+        static void Kernel_ItemsAnswersOrRefusesCollection()
+        {
+            ElementAddress at;
+            string parseError;
+            Assert(ElementAddress.TryParse("0.1", out at, out parseError), "items address parses");
+            var req = new ItemsRequest(JsonValue.FromInt(1), JsonValue.FromObject(new Dictionary<string, JsonValue>()), at);
+            var observed = new ItemsObservation(null, true, new[]
+            {
+                JsonValue.FromString("a"),
+                JsonValue.FromArray(new[] { JsonValue.FromString("x") })
+            });
+            var answer = Kernel.DecideItems(req, observed) as AnswerDecision;
+            Assert(answer != null, "collection items answers");
+            AssertEqual(2, answer.Value.ObjectValue["items"].ArrayValue.Count, "items answer count");
+
+            var refused = Kernel.DecideItems(req, new ItemsObservation(null, false, new JsonValue[0])) as RefusalDecision;
+            Assert(refused != null, "non-collection refuses");
+            AssertEqual(RefusalReason.NotCollectionView, refused.Refusal.Reason, "items refusal reason");
+
+            var addressRefusal = new GateRefusal(RefusalReason.InvalidAddress, detail: "missing");
+            var resolution = Kernel.DecideItems(req, new ItemsObservation(addressRefusal, true, new JsonValue[0])) as RefusalDecision;
+            Assert(resolution != null, "resolution refusal wins");
+            AssertEqual(RefusalReason.InvalidAddress, resolution.Refusal.Reason, "items resolution refusal reason");
         }
 
         static void Contracts_SchemasValidJsonAndClean()

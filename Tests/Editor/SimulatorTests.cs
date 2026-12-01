@@ -388,6 +388,7 @@ namespace HeBtcd.EditorSimulator.Tests
                 name = "input-main",
                 value = "hello",
                 tooltip = "enter text",
+                pickingMode = PickingMode.Position,
                 bindingPath = "m_Title"
             };
             tf.AddToClassList("custom-field");

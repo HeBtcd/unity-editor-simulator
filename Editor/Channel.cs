@@ -104,7 +104,11 @@ namespace HeBtcd.EditorSimulator
             return processed;
         }
 
-        void TickUpdate() => PollOnce();
+        void TickUpdate()
+        {
+            if (_disposed) return;
+            PollOnce();
+        }
 
         void AppendOutputLine(string line)
         {
