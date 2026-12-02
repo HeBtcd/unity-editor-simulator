@@ -1,0 +1,69 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <UnityManagedDir Condition="'$(UnityManagedDir)' == ''">$(UNITY_MANAGED_DIR)</UnityManagedDir>
+    <UnityEngineModulesDir>$(UnityManagedDir)/UnityEngine</UnityEngineModulesDir>
+  </PropertyGroup>
+
+  <Target Name="ValidateUnityManagedDir" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(UnityManagedDir)' == ''" Text="UnityManagedDir must be specified explicitly with -p:UnityManagedDir=path-to-Unity-managed-directory or the UNITY_MANAGED_DIR environment variable." />
+    <Error Condition="!Exists('$(UnityEngineModulesDir)/UnityEngine.CoreModule.dll')" Text="UnityEngine.CoreModule.dll not found under '$(UnityEngineModulesDir)'." />
+  </Target>
+
+  <ItemGroup>
+    <Compile Include="../../Editor/**/*.cs" Link="Editor/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../Tests/Editor/SimulatorTests.cs" Link="Tests/SimulatorTests.cs" Condition="'$(IncludeUnityTests)' == 'true'" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(UnityEngineModulesDir)/UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIElementsModule">
+      <HintPath>$(UnityEngineModulesDir)/UnityEngine.UIElementsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(UnityEngineModulesDir)/UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(UnityEngineModulesDir)/UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(UnityEngineModulesDir)/UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEditor.CoreModule">
+      <HintPath>$(UnityEngineModulesDir)/UnityEditor.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEditor.UIElementsModule">
+      <HintPath>$(UnityEngineModulesDir)/UnityEditor.UIElementsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IncludeUnityTests)' == 'true'">
+    <Reference Include="nunit.framework">
+      <HintPath>$(NUnitDll)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TestRunner">
+      <HintPath>$(TestRunnerDir)/UnityEngine.TestRunner.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEditor.TestRunner">
+      <HintPath>$(TestRunnerDir)/UnityEditor.TestRunner.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

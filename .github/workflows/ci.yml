@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Run headless core E2E contracts
+        run: dotnet run --project dotnet-tests~/CoreE2E/CoreE2E.csproj
+      - name: Emit deterministic stylus walkthrough
+        run: dotnet run --project dotnet-tests~/CoreE2E/CoreE2E.csproj -- --emit-walk artifacts/walkthrough
+      - name: Upload walkthrough artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deterministic-walkthrough
+          path: artifacts/walkthrough/
+          if-no-files-found: error

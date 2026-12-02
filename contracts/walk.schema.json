@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hebtcd.dev/schemas/unity-editor-simulator/walk.schema.json",
+  "title": "Unity Editor Simulator Raw Walk Tick",
+  "description": "Raw Unity Editor pixel and geometry facts recorded per simulator tick in walk.jsonl.",
+  "type": "object",
+  "required": ["protocol", "tick", "req", "answer", "frame", "geometry"],
+  "properties": {
+    "protocol": {
+      "const": "unity-editor-simulator.walk"
+    },
+    "tick": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "req": {
+      "$ref": "simulator.schema.json#/$defs/Request"
+    },
+    "answer": {
+      "$ref": "simulator.schema.json#/$defs/Response"
+    },
+    "frame": {
+      "type": "object",
+      "required": ["path", "width", "height"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "geometry": {
+      "type": "object",
+      "required": ["windowRect", "viewRect", "tabOffsetY", "pixelsPerPoint"],
+      "properties": {
+        "windowRect": {
+          "$ref": "simulator.schema.json#/$defs/Rect"
+        },
+        "viewRect": {
+          "$ref": "simulator.schema.json#/$defs/Rect"
+        },
+        "tabOffsetY": {
+          "type": "number",
+          "minimum": 0
+        },
+        "pixelsPerPoint": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "targetRect": {
+          "$ref": "simulator.schema.json#/$defs/Rect"
+        },
+        "externalWindowRects": {
+          "type": "object",
+          "properties": {
+            "hierarchy": {
+              "$ref": "simulator.schema.json#/$defs/Rect"
+            },
+            "project": {
+              "$ref": "simulator.schema.json#/$defs/Rect"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,574 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hebtcd.dev/schemas/unity-editor-simulator/simulator.schema.json",
+  "title": "Unity Editor Simulator Protocol",
+  "description": "Strict request and response contracts for the Unity Editor UI Toolkit simulator.",
+  "$defs": {
+    "RequestId": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "integer"
+        }
+      ]
+    },
+    "Address": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)*)?$"
+    },
+    "Point2": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "number" },
+        { "type": "number" }
+      ],
+      "minItems": 2,
+      "maxItems": 2,
+      "items": false
+    },
+    "Rect": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "Modifier": {
+      "type": "string",
+      "enum": ["ctrl", "control", "shift", "alt", "cmd", "command"]
+    },
+    "ModifierList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Modifier" }
+    },
+    "SessionState": {
+      "type": "object",
+      "required": ["drag", "imgui", "pointer", "pointerTarget"],
+      "properties": {
+        "drag": { "type": "boolean" },
+        "imgui": { "type": "boolean" },
+        "pointer": { "type": "boolean" },
+        "pointerTarget": {
+          "oneOf": [
+            { "$ref": "#/$defs/Address" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "RefusalReason": {
+      "type": "string",
+      "enum": [
+        "detached",
+        "hidden",
+        "outside",
+        "disabled",
+        "covered",
+        "unfocused",
+        "session_active",
+        "invalid_address",
+        "missing_item",
+        "not_collection_view",
+        "not_recording",
+        "already_recording",
+        "unresolved_object"
+      ]
+    },
+    "GateRefusal": {
+      "type": "object",
+      "required": ["reason"],
+      "properties": {
+        "reason": { "$ref": "#/$defs/RefusalReason" },
+        "at": { "$ref": "#/$defs/Point2" },
+        "hit": {
+          "oneOf": [
+            { "$ref": "#/$defs/Address" },
+            { "type": "null" }
+          ]
+        },
+        "hitType": { "type": "string", "minLength": 1 },
+        "item": { "type": "string", "minLength": 1 },
+        "activeSession": { "$ref": "#/$defs/SessionState" },
+        "detail": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ElementFact": {
+      "type": "object",
+      "required": [
+        "at",
+        "name",
+        "type",
+        "cls",
+        "worldBound",
+        "visible",
+        "display",
+        "opacity",
+        "enabled",
+        "pickingMode",
+        "focusable",
+        "focused"
+      ],
+      "properties": {
+        "at": { "$ref": "#/$defs/Address" },
+        "name": { "type": "string" },
+        "type": { "type": "string", "minLength": 1 },
+        "cls": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "worldBound": { "$ref": "#/$defs/Rect" },
+        "visible": { "type": "boolean" },
+        "display": { "type": "string", "minLength": 1 },
+        "opacity": { "type": "number" },
+        "enabled": { "type": "boolean" },
+        "pickingMode": { "type": "string", "minLength": 1 },
+        "focusable": { "type": "boolean" },
+        "focused": { "type": "boolean" },
+        "text": { "type": ["string", "null"] },
+        "tip": { "type": ["string", "null"] },
+        "bindingPath": { "type": ["string", "null"] },
+        "value": {},
+        "data": {},
+        "drag": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "FindRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "find" },
+        "cls": { "type": "string", "minLength": 1 },
+        "type": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "data": { "type": "string" },
+        "under": { "$ref": "#/$defs/Address" }
+      },
+      "additionalProperties": false
+    },
+    "ItemsRequest": {
+      "type": "object",
+      "required": ["op", "at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "items" },
+        "at": { "$ref": "#/$defs/Address" }
+      },
+      "additionalProperties": false
+    },
+    "ScrollRequest": {
+      "type": "object",
+      "required": ["op", "at", "index"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "scroll" },
+        "at": { "$ref": "#/$defs/Address" },
+        "index": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "PickRequest": {
+      "type": "object",
+      "required": ["op", "at", "index"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "pick" },
+        "at": { "$ref": "#/$defs/Address" },
+        "index": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "SelectRequest": {
+      "type": "object",
+      "required": ["op", "gid"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "select" },
+        "gid": { "type": "string", "minLength": 1 },
+        "at": { "$ref": "#/$defs/Address" }
+      },
+      "additionalProperties": false
+    },
+    "CarryRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "carry" },
+        "data": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "gids": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "paths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "at": { "$ref": "#/$defs/Address" }
+      },
+      "anyOf": [
+        { "required": ["data"], "properties": { "data": { "minItems": 1 } } },
+        { "required": ["gids"], "properties": { "gids": { "minItems": 1 } } },
+        { "required": ["paths"], "properties": { "paths": { "minItems": 1 } } }
+      ],
+      "additionalProperties": false
+    },
+    "EventClickRequest": {
+      "type": "object",
+      "required": ["op", "at", "type"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "event" },
+        "at": { "$ref": "#/$defs/Address" },
+        "type": { "const": "click" },
+        "point": { "$ref": "#/$defs/Point2" },
+        "localPoint": { "$ref": "#/$defs/Point2" },
+        "mods": { "$ref": "#/$defs/ModifierList" },
+        "button": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "clickCount": { "type": "integer", "minimum": 1 }
+      },
+      "not": { "required": ["point", "localPoint"] },
+      "additionalProperties": false
+    },
+    "EventDownUpRequest": {
+      "type": "object",
+      "required": ["op", "at", "type"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "event" },
+        "at": { "$ref": "#/$defs/Address" },
+        "type": { "enum": ["down", "up"] },
+        "point": { "$ref": "#/$defs/Point2" },
+        "localPoint": { "$ref": "#/$defs/Point2" },
+        "mods": { "$ref": "#/$defs/ModifierList" },
+        "button": { "type": "integer", "minimum": 0, "maximum": 4 }
+      },
+      "not": { "required": ["point", "localPoint"] },
+      "additionalProperties": false
+    },
+    "EventPointerMotionRequest": {
+      "type": "object",
+      "required": ["op", "at", "type"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "event" },
+        "at": { "$ref": "#/$defs/Address" },
+        "type": { "enum": ["hover", "move", "dragupdated", "dragperform"] },
+        "point": { "$ref": "#/$defs/Point2" },
+        "localPoint": { "$ref": "#/$defs/Point2" },
+        "mods": { "$ref": "#/$defs/ModifierList" }
+      },
+      "not": { "required": ["point", "localPoint"] },
+      "additionalProperties": false
+    },
+    "EventWheelRequest": {
+      "type": "object",
+      "required": ["op", "at", "type"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "event" },
+        "at": { "$ref": "#/$defs/Address" },
+        "type": { "const": "wheel" },
+        "point": { "$ref": "#/$defs/Point2" },
+        "localPoint": { "$ref": "#/$defs/Point2" },
+        "mods": { "$ref": "#/$defs/ModifierList" },
+        "dx": { "type": "number" },
+        "dy": { "type": "number" }
+      },
+      "anyOf": [
+        { "required": ["dx"] },
+        { "required": ["dy"] }
+      ],
+      "not": {
+        "anyOf": [
+          { "required": ["point", "localPoint"] },
+          {
+            "properties": {
+              "dx": { "const": 0 },
+              "dy": { "const": 0 }
+            }
+          }
+        ]
+      },
+      "additionalProperties": false
+    },
+    "EventKeyRequest": {
+      "type": "object",
+      "required": ["op", "at", "type", "key"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "event" },
+        "at": { "$ref": "#/$defs/Address" },
+        "type": { "const": "key" },
+        "key": { "type": "string", "minLength": 1 },
+        "point": { "$ref": "#/$defs/Point2" },
+        "localPoint": { "$ref": "#/$defs/Point2" },
+        "mods": { "$ref": "#/$defs/ModifierList" }
+      },
+      "not": { "required": ["point", "localPoint"] },
+      "additionalProperties": false
+    },
+    "EventTextRequest": {
+      "type": "object",
+      "required": ["op", "at", "type", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "event" },
+        "at": { "$ref": "#/$defs/Address" },
+        "type": { "const": "text" },
+        "text": { "type": "string", "minLength": 1 },
+        "point": { "$ref": "#/$defs/Point2" },
+        "localPoint": { "$ref": "#/$defs/Point2" },
+        "mods": { "$ref": "#/$defs/ModifierList" }
+      },
+      "not": { "required": ["point", "localPoint"] },
+      "additionalProperties": false
+    },
+    "EventRequest": {
+      "oneOf": [
+        { "$ref": "#/$defs/EventClickRequest" },
+        { "$ref": "#/$defs/EventDownUpRequest" },
+        { "$ref": "#/$defs/EventPointerMotionRequest" },
+        { "$ref": "#/$defs/EventWheelRequest" },
+        { "$ref": "#/$defs/EventKeyRequest" },
+        { "$ref": "#/$defs/EventTextRequest" }
+      ]
+    },
+    "MenuRequest": {
+      "type": "object",
+      "required": ["op", "at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "menu" },
+        "at": { "$ref": "#/$defs/Address" },
+        "item": { "type": "string", "minLength": 1 },
+        "point": { "$ref": "#/$defs/Point2" },
+        "localPoint": { "$ref": "#/$defs/Point2" }
+      },
+      "not": { "required": ["point", "localPoint"] },
+      "additionalProperties": false
+    },
+    "HierarchyRequest": {
+      "type": "object",
+      "required": ["op", "perform"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "hierarchy" },
+        "gid": { "type": "string", "minLength": 1 },
+        "perform": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ProjectRequest": {
+      "type": "object",
+      "required": ["op", "path", "perform"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "project" },
+        "path": { "type": "string", "minLength": 1 },
+        "perform": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ReleaseRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "release" }
+      },
+      "additionalProperties": false
+    },
+    "RepaintRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "repaint" }
+      },
+      "additionalProperties": false
+    },
+    "RecordStartRequest": {
+      "type": "object",
+      "required": ["op", "dir"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "record.start" },
+        "dir": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "RecordSettleRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "record.settle" }
+      },
+      "additionalProperties": false
+    },
+    "RecordStopRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "record.stop" }
+      },
+      "additionalProperties": false
+    },
+    "SnapshotRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "snapshot" },
+        "path": { "type": "string", "minLength": 1 },
+        "includeElements": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "Request": {
+      "oneOf": [
+        { "$ref": "#/$defs/FindRequest" },
+        { "$ref": "#/$defs/ItemsRequest" },
+        { "$ref": "#/$defs/ScrollRequest" },
+        { "$ref": "#/$defs/PickRequest" },
+        { "$ref": "#/$defs/SelectRequest" },
+        { "$ref": "#/$defs/CarryRequest" },
+        { "$ref": "#/$defs/EventRequest" },
+        { "$ref": "#/$defs/MenuRequest" },
+        { "$ref": "#/$defs/HierarchyRequest" },
+        { "$ref": "#/$defs/ProjectRequest" },
+        { "$ref": "#/$defs/ReleaseRequest" },
+        { "$ref": "#/$defs/RepaintRequest" },
+        { "$ref": "#/$defs/RecordStartRequest" },
+        { "$ref": "#/$defs/RecordSettleRequest" },
+        { "$ref": "#/$defs/RecordStopRequest" },
+        { "$ref": "#/$defs/SnapshotRequest" }
+      ]
+    },
+    "OkResponse": {
+      "type": "object",
+      "required": ["ok", "status", "data", "session"],
+      "properties": {
+        "ok": { "const": true },
+        "status": { "const": "ok" },
+        "data": { "type": "object" },
+        "session": { "$ref": "#/$defs/SessionState" },
+        "tick": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "RefusedResponse": {
+      "type": "object",
+      "required": ["ok", "status", "refused", "session"],
+      "properties": {
+        "ok": { "const": false },
+        "status": { "const": "refused" },
+        "refused": { "$ref": "#/$defs/GateRefusal" },
+        "session": { "$ref": "#/$defs/SessionState" },
+        "tick": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "ParseErrorResponse": {
+      "type": "object",
+      "required": ["ok", "status", "error"],
+      "properties": {
+        "ok": { "const": false },
+        "status": { "const": "parse_error" },
+        "error": {
+          "type": "object",
+          "required": ["code", "path", "message"],
+          "properties": {
+            "code": { "type": "string", "minLength": 1 },
+            "path": { "type": "string" },
+            "message": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "RuntimeErrorResponse": {
+      "type": "object",
+      "required": ["ok", "status", "error"],
+      "properties": {
+        "ok": { "const": false },
+        "status": { "const": "runtime_error" },
+        "error": {
+          "type": "object",
+          "required": ["code", "type", "message"],
+          "properties": {
+            "code": { "type": "string", "minLength": 1 },
+            "type": { "type": "string", "minLength": 1 },
+            "message": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "session": { "$ref": "#/$defs/SessionState" }
+      },
+      "additionalProperties": false
+    },
+    "Response": {
+      "oneOf": [
+        { "$ref": "#/$defs/OkResponse" },
+        { "$ref": "#/$defs/RefusedResponse" },
+        { "$ref": "#/$defs/ParseErrorResponse" },
+        { "$ref": "#/$defs/RuntimeErrorResponse" }
+      ]
+    },
+    "ChannelOutLine": {
+      "type": "object",
+      "required": ["id", "result"],
+      "properties": {
+        "id": {
+          "oneOf": [
+            { "$ref": "#/$defs/RequestId" },
+            { "type": "null" }
+          ]
+        },
+        "result": { "$ref": "#/$defs/Response" }
+      },
+      "additionalProperties": false
+    },
+    "ChannelCursor": {
+      "type": "object",
+      "required": ["version", "byteOffset", "processedIds"],
+      "properties": {
+        "version": { "const": 1 },
+        "byteOffset": { "type": "integer", "minimum": 0 },
+        "processedIds": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/Request" },
+    { "$ref": "#/$defs/Response" }
+  ]
+}
