@@ -13,6 +13,10 @@
       "type": "integer",
       "minimum": 0
     },
+    "ts": {
+      "type": "integer",
+      "minimum": 0
+    },
     "req": {
       "$ref": "simulator.schema.json#/$defs/Request"
     },

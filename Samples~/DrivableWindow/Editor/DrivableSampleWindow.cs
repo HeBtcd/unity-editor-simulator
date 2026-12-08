@@ -1,6 +1,6 @@
-using System.IO;
 using HeBtcd.EditorSimulator;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -10,8 +10,10 @@ namespace HeBtcd.EditorSimulator.Samples
     {
         EditorSimulatorSession _session;
         FileChannel _channel;
+        Button _incrementBtn;
         Label _countLabel;
         int _clickCount;
+        bool _incrementEnabled = true;
 
         public EditorSimulatorSession Simulator => _session;
         public int ClickCount => _clickCount;
@@ -27,7 +29,7 @@ namespace HeBtcd.EditorSimulator.Samples
             titleContent = new GUIContent("Drivable Sample");
 
             _session = new EditorSimulatorSession(this);
-            _channel = new FileChannel(_session, ChannelDirectoryPath());
+            _channel = FileChannel.ForProject(_session, "drivable-sample");
             _channel.Start();
 
             BuildUi();
@@ -52,10 +54,24 @@ namespace HeBtcd.EditorSimulator.Samples
             input.name = "sample.input";
             rootVisualElement.Add(input);
 
-            var increment = new Button(Increment);
-            increment.name = "sample.increment";
-            increment.text = "Increment";
-            rootVisualElement.Add(increment);
+            var menu = new ToolbarMenu { text = "Actions" };
+            menu.name = "sample.menu";
+            menu.menu.AppendAction("Reset", _ =>
+            {
+                _clickCount = 0;
+                _countLabel.text = "Count: 0";
+            });
+            menu.menu.AppendAction("Toggle Increment", _ =>
+            {
+                _incrementEnabled = !_incrementEnabled;
+                _incrementBtn.SetEnabled(_incrementEnabled);
+            }, _ => _incrementEnabled ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+            rootVisualElement.Add(menu);
+
+            _incrementBtn = new Button(Increment);
+            _incrementBtn.name = "sample.increment";
+            _incrementBtn.text = "Increment";
+            rootVisualElement.Add(_incrementBtn);
 
             var disabled = new Button(() => { });
             disabled.name = "sample.disabled";
@@ -72,16 +88,6 @@ namespace HeBtcd.EditorSimulator.Samples
         {
             _clickCount++;
             _countLabel.text = "Count: " + _clickCount;
-        }
-
-        static string ChannelDirectoryPath()
-        {
-            return Path.GetFullPath(Path.Combine(
-                Application.dataPath,
-                "..",
-                "Library",
-                "EditorSimulator",
-                "drivable-sample"));
         }
     }
 }

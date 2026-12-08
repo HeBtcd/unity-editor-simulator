@@ -107,6 +107,8 @@ namespace HeBtcd.EditorSimulator.CoreE2E
                 Tuple.Create("{\"op\":\"record.settle\"}", RequestOp.RecordSettle),
                 Tuple.Create("{\"op\":\"record.stop\"}", RequestOp.RecordStop),
                 Tuple.Create("{\"op\":\"snapshot\",\"path\":\"snapshot.png\",\"includeElements\":true}", RequestOp.Snapshot),
+                Tuple.Create("{\"op\":\"resize\",\"width\":640,\"height\":480}", RequestOp.Resize),
+                Tuple.Create("{\"op\":\"focus\",\"at\":\"\"}", RequestOp.Focus),
             };
 
             for (var i = 0; i < cases.Length; i++)
@@ -132,6 +134,16 @@ namespace HeBtcd.EditorSimulator.CoreE2E
             Check(!Protocol.ParseRequest("{\"op\":\"find\",\"surprise\":true}").IsOk, "unknown field rejected");
             Check(!Protocol.ParseRequest("{\"op\":\"event\",\"at\":\"x\",\"type\":\"click\"}").IsOk, "invalid address rejected");
             Check(!Protocol.ParseRequest("{\"op\":\"unknown\"}").IsOk, "unknown op rejected");
+            Check(!Protocol.ParseRequest("{\"op\":\"resize\",\"width\":0,\"height\":100}").IsOk, "non-positive resize width rejected");
+            Check(!Protocol.ParseRequest("{\"op\":\"focus\",\"at\":\"bad\"}").IsOk, "invalid focus address rejected");
+
+            var resizeParsed = Protocol.ParseRequest("{\"op\":\"resize\",\"width\":800,\"height\":600,\"x\":10,\"y\":20}");
+            Check(resizeParsed.IsOk, "resize parse");
+            var resizeReq = (ResizeRequest)resizeParsed.Value;
+            Equal(800f, resizeReq.Width, "resize width");
+            Equal(600f, resizeReq.Height, "resize height");
+            Equal(10f, resizeReq.X.Value, "resize x");
+            Equal(20f, resizeReq.Y.Value, "resize y");
         }
 
         static VisibilityInput VisibleInput(bool enabled)
@@ -288,6 +300,17 @@ namespace HeBtcd.EditorSimulator.CoreE2E
             Check(parsed.ObjectValue["frame"].ObjectValue["width"].IntegralValue == 320, "walk frame width");
             Check(parsed.ObjectValue["geometry"].ObjectValue["targetRect"].ObjectValue["width"].NumberValue == 64.0, "walk target width");
             Check(line.IndexOf("\"protocol\":\"unity-editor-simulator.walk\"") >= 0, "walk line canonical protocol");
+
+            var timedResp = SimulatorResponse.Ok(new Dictionary<string, JsonValue>(), SessionState.Empty).WithElapsedMs(12.3456);
+            var timedTick = new WalkTick(1, CanonicalJson.Parse("{\"op\":\"focus\",\"at\":\"\"}"), timedResp.ToJson(), new FrameFact("frames/000001.png", 320, 180), MakeGeometry(null, false), 1700000000000L);
+            var timedParsed = CanonicalJson.Parse(timedTick.ToCanonicalJson());
+            Equal(1700000000000L, timedParsed.ObjectValue["ts"].IntegralValue, "walk tick timestamp");
+            Check(Math.Abs(timedParsed.ObjectValue["answer"].ObjectValue["elapsedMs"].NumberValue - 12.346) < 0.001, "response elapsedMs");
+
+            var ef = new ElementFact("0", "el", "Label", new[] { "c" }, new RectF(0, 0, 50, 20), true, "Flex", 1f, true, "Position", false, false, text: "abc", image: "Linked", textTruncated: true);
+            var efJson = ef.ToJson();
+            Equal("Linked", efJson.ObjectValue["image"].StringValue, "element image fact");
+            Check(efJson.ObjectValue["textTruncated"].BoolValue, "element textTruncated fact");
         }
 
         static SimulatorResponse OkAtResponse(int tick, float x, float y)

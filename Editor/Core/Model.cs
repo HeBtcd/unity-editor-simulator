@@ -335,6 +335,8 @@ namespace HeBtcd.EditorSimulator.Core
         public JsonValue Value { get; }
         public JsonValue Data { get; }
         public IReadOnlyList<string> Drag { get; }
+        public string Image { get; }
+        public bool? TextTruncated { get; }
 
         public ElementFact(
             string at,
@@ -354,7 +356,9 @@ namespace HeBtcd.EditorSimulator.Core
             string bindingPath = null,
             JsonValue value = null,
             JsonValue data = null,
-            IReadOnlyList<string> drag = null)
+            IReadOnlyList<string> drag = null,
+            string image = null,
+            bool? textTruncated = null)
         {
             if (at == null) throw new ArgumentNullException(nameof(at));
             if (string.IsNullOrEmpty(type)) throw new ArgumentException("Element type must be non-empty.", nameof(type));
@@ -379,6 +383,8 @@ namespace HeBtcd.EditorSimulator.Core
             Value = value;
             Data = data;
             Drag = drag != null ? CopyStrings(drag) : null;
+            Image = image;
+            TextTruncated = textTruncated;
         }
 
         static IReadOnlyList<string> CopyStrings(IReadOnlyList<string> source)
@@ -420,6 +426,8 @@ namespace HeBtcd.EditorSimulator.Core
                 for (var i = 0; i < Drag.Count; i++) dragJson.Add(JsonValue.FromString(Drag[i]));
                 b.Set("drag", JsonValue.FromArray(dragJson));
             }
+            if (Image != null) b.Set("image", Image);
+            if (TextTruncated.HasValue) b.Set("textTruncated", TextTruncated.Value);
 
             return b.Build();
         }
@@ -528,26 +536,33 @@ namespace HeBtcd.EditorSimulator.Core
         public JsonValue Answer { get; }
         public FrameFact Frame { get; }
         public WalkGeometry Geometry { get; }
+        public long? Ts { get; }
 
-        public WalkTick(int tick, JsonValue req, JsonValue answer, FrameFact frame, WalkGeometry geometry)
+        public WalkTick(int tick, JsonValue req, JsonValue answer, FrameFact frame, WalkGeometry geometry, long? ts = null)
         {
             if (tick < 0) throw new ArgumentOutOfRangeException(nameof(tick), "Tick must be >= 0.");
+            if (ts.HasValue && ts.Value < 0) throw new ArgumentOutOfRangeException(nameof(ts), "Timestamp must be >= 0.");
             Req = req ?? throw new ArgumentNullException(nameof(req));
             Answer = answer ?? throw new ArgumentNullException(nameof(answer));
             Frame = frame ?? throw new ArgumentNullException(nameof(frame));
             Geometry = geometry ?? throw new ArgumentNullException(nameof(geometry));
             Tick = tick;
+            Ts = ts;
         }
 
-        public JsonValue ToJson() =>
-            new JsonObjectBuilder()
+        public JsonValue ToJson()
+        {
+            var b = new JsonObjectBuilder()
                 .Set("protocol", ProtocolName)
-                .Set("tick", Tick)
+                .Set("tick", Tick);
+            if (Ts.HasValue) b.Set("ts", Ts.Value);
+            return b
                 .Set("req", Req)
                 .Set("answer", Answer)
                 .Set("frame", Frame.ToJson())
                 .Set("geometry", Geometry.ToJson())
                 .Build();
+        }
 
         public string ToCanonicalJson() => CanonicalJson.Write(ToJson());
     }
@@ -584,22 +599,27 @@ namespace HeBtcd.EditorSimulator.Core
             public IReadOnlyDictionary<string, JsonValue> Data { get; }
             public SessionState Session { get; }
             public int? Tick { get; }
+            public double? ElapsedMs { get; }
 
             public override SimulatorResponseKind Kind => SimulatorResponseKind.Ok;
             public override bool IsOk => true;
 
-            public OkResponse(IReadOnlyDictionary<string, JsonValue> data, SessionState session, int? tick = null)
+            public OkResponse(IReadOnlyDictionary<string, JsonValue> data, SessionState session, int? tick = null, double? elapsedMs = null)
             {
                 if (tick.HasValue && tick.Value < 0)
                     throw new ArgumentOutOfRangeException(nameof(tick), "Tick must be >= 0.");
+                if (elapsedMs.HasValue && (double.IsNaN(elapsedMs.Value) || double.IsInfinity(elapsedMs.Value) || elapsedMs.Value < 0.0))
+                    throw new ArgumentOutOfRangeException(nameof(elapsedMs), "ElapsedMs must be finite and >= 0.");
                 Data = data != null
                     ? new Dictionary<string, JsonValue>(data, StringComparer.Ordinal)
                     : new Dictionary<string, JsonValue>(0, StringComparer.Ordinal);
                 Session = session ?? throw new ArgumentNullException(nameof(session));
                 Tick = tick;
+                ElapsedMs = elapsedMs;
             }
 
-            public OkResponse WithTick(int tick) => new OkResponse(Data, Session, tick);
+            public OkResponse WithTick(int tick) => new OkResponse(Data, Session, tick, ElapsedMs);
+            public OkResponse WithElapsedMs(double elapsedMs) => new OkResponse(Data, Session, Tick, SanitizeElapsedMs(elapsedMs));
 
             public override JsonValue ToJson()
             {
@@ -609,6 +629,7 @@ namespace HeBtcd.EditorSimulator.Core
                     .Set("data", JsonValue.FromObject(Data))
                     .Set("session", Session.ToJson());
                 if (Tick.HasValue) b.Set("tick", Tick.Value);
+                if (ElapsedMs.HasValue) b.Set("elapsedMs", ElapsedMs.Value);
                 return b.Build();
             }
         }
@@ -618,20 +639,25 @@ namespace HeBtcd.EditorSimulator.Core
             public GateRefusal Refusal { get; }
             public SessionState Session { get; }
             public int? Tick { get; }
+            public double? ElapsedMs { get; }
 
             public override SimulatorResponseKind Kind => SimulatorResponseKind.Refused;
             public override bool IsOk => false;
 
-            public RefusedResponse(GateRefusal refusal, SessionState session, int? tick = null)
+            public RefusedResponse(GateRefusal refusal, SessionState session, int? tick = null, double? elapsedMs = null)
             {
                 if (tick.HasValue && tick.Value < 0)
                     throw new ArgumentOutOfRangeException(nameof(tick), "Tick must be >= 0.");
+                if (elapsedMs.HasValue && (double.IsNaN(elapsedMs.Value) || double.IsInfinity(elapsedMs.Value) || elapsedMs.Value < 0.0))
+                    throw new ArgumentOutOfRangeException(nameof(elapsedMs), "ElapsedMs must be finite and >= 0.");
                 Refusal = refusal ?? throw new ArgumentNullException(nameof(refusal));
                 Session = session ?? throw new ArgumentNullException(nameof(session));
                 Tick = tick;
+                ElapsedMs = elapsedMs;
             }
 
-            public RefusedResponse WithTick(int tick) => new RefusedResponse(Refusal, Session, tick);
+            public RefusedResponse WithTick(int tick) => new RefusedResponse(Refusal, Session, tick, ElapsedMs);
+            public RefusedResponse WithElapsedMs(double elapsedMs) => new RefusedResponse(Refusal, Session, Tick, SanitizeElapsedMs(elapsedMs));
 
             public override JsonValue ToJson()
             {
@@ -641,8 +667,15 @@ namespace HeBtcd.EditorSimulator.Core
                     .Set("refused", Refusal.ToJson())
                     .Set("session", Session.ToJson());
                 if (Tick.HasValue) b.Set("tick", Tick.Value);
+                if (ElapsedMs.HasValue) b.Set("elapsedMs", ElapsedMs.Value);
                 return b.Build();
             }
+        }
+
+        static double SanitizeElapsedMs(double elapsedMs)
+        {
+            if (double.IsNaN(elapsedMs) || double.IsInfinity(elapsedMs) || elapsedMs <= 0.0) return 0.0;
+            return Math.Round(elapsedMs, 3);
         }
 
         public sealed class ParseErrorResponse : SimulatorResponse

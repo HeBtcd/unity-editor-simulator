@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using HeBtcd.EditorSimulator.Core;
 using UnityEditor;
+using UnityEngine;
 
 namespace HeBtcd.EditorSimulator
 {
@@ -35,6 +36,19 @@ namespace HeBtcd.EditorSimulator
             Directory.CreateDirectory(DirectoryPath);
             _cursor = LoadOrInitializeCursor(CursorPath);
         }
+
+        public static string ProjectDirectory(string channelName)
+        {
+            if (string.IsNullOrWhiteSpace(channelName))
+                throw new ArgumentException("Channel name must be non-empty.", nameof(channelName));
+            var trimmed = channelName.Trim();
+            if (trimmed.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 || trimmed.Contains(".."))
+                throw new ArgumentException("Channel name must stay within the project Library directory.", nameof(channelName));
+            return Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Library", "EditorSimulator", trimmed));
+        }
+
+        public static FileChannel ForProject(EditorSimulatorSession session, string channelName) =>
+            new FileChannel(session, ProjectDirectory(channelName));
 
         public void Start()
         {
@@ -123,12 +137,33 @@ namespace HeBtcd.EditorSimulator
 
         void PersistCursor(ChannelCursor cursor)
         {
-            var tempPath = CursorPath + ".tmp";
-            File.WriteAllText(tempPath, cursor.ToCanonicalJson() + "\n", _utf8NoBom);
-            if (File.Exists(CursorPath))
-                File.Replace(tempPath, CursorPath, null);
-            else
-                File.Move(tempPath, CursorPath);
+            var payload = cursor.ToCanonicalJson() + "\n";
+            var tempPath = CursorPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(tempPath, payload, _utf8NoBom);
+            try
+            {
+                for (var attempt = 0; attempt < 4; attempt++)
+                {
+                    try
+                    {
+                        if (File.Exists(CursorPath))
+                            File.Replace(tempPath, CursorPath, null);
+                        else
+                            File.Move(tempPath, CursorPath);
+                        return;
+                    }
+                    catch (IOException) when (attempt < 3)
+                    {
+                        System.Threading.Thread.Sleep(5);
+                    }
+                }
+                File.Copy(tempPath, CursorPath, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                    try { File.Delete(tempPath); } catch (IOException) { }
+            }
         }
 
         static ChannelCursor LoadOrInitializeCursor(string cursorPath)

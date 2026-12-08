@@ -1,10 +1,12 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using HeBtcd.EditorSimulator.Core;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
@@ -27,6 +29,7 @@ namespace HeBtcd.EditorSimulator
 
         readonly WalkRecorder _recorder = new WalkRecorder();
         readonly HashSet<int> _pressedButtons = new HashSet<int>();
+        readonly List<VisualElement> _hoveredChain = new List<VisualElement>();
 
         readonly FieldInfo _genericDataField;
         readonly MethodInfo _getCapturingElement;
@@ -106,6 +109,7 @@ namespace HeBtcd.EditorSimulator
         public SimulatorResponse Execute(SimulatorRequest request)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
+            var sw = Stopwatch.StartNew();
 
             try
             {
@@ -135,6 +139,12 @@ namespace HeBtcd.EditorSimulator
                 {
                     response = DispatchRequest(root, request, sessionBefore);
                 }
+
+                sw.Stop();
+                if (response is SimulatorResponse.OkResponse okResp)
+                    response = okResp.WithElapsedMs(sw.Elapsed.TotalMilliseconds);
+                else if (response is SimulatorResponse.RefusedResponse refResp)
+                    response = refResp.WithElapsedMs(sw.Elapsed.TotalMilliseconds);
 
                 if (shouldRecord
                     && _recorder.Active
@@ -205,6 +215,10 @@ namespace HeBtcd.EditorSimulator
                     return ExecuteRecordStop(root, sessionBefore);
                 case RequestOp.Snapshot:
                     return ExecuteSnapshot(root, (SnapshotRequest)request);
+                case RequestOp.Resize:
+                    return ExecuteResize(root, (ResizeRequest)request);
+                case RequestOp.Focus:
+                    return ExecuteFocus(root, (FocusRequest)request, sessionBefore);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(request), "Unsupported op: " + request.Op);
             }
@@ -650,6 +664,7 @@ namespace HeBtcd.EditorSimulator
                     break;
                 }
                 case EffectKind.PointerMove:
+                    UpdateHoverChain(Window.rootVisualElement, target, at, mods);
                     Send(target, PointerMoveEvent.GetPooled(Img(EventType.MouseMove, at, 0, 1, mods)));
                     if (target is IMGUIContainer icMove) SendImgui(icMove, EventType.MouseMove, at, 0, 1, mods);
                     break;
@@ -684,13 +699,27 @@ namespace HeBtcd.EditorSimulator
             if (_updateActionStatus == null)
                 throw new MissingMethodException(typeof(DropdownMenuAction).FullName, "UpdateActionStatus");
 
-            var menu = new DropdownMenu();
-            using (var trigger = PointerDownEvent.GetPooled(Img(EventType.MouseDown, ToVector2(at), 1)))
+            DropdownMenu menu;
+            if (el is ToolbarMenu toolbarMenu)
             {
-                Send(el, ContextualMenuPopulateEvent.GetPooled(trigger, menu, el, null));
-                var info = _menuInfoCtor.Invoke(new object[] { trigger });
-                foreach (var a in menu.MenuItems().OfType<DropdownMenuAction>())
-                    _updateActionStatus.Invoke(a, new[] { info });
+                menu = toolbarMenu.menu;
+                using (var trigger = PointerDownEvent.GetPooled(Img(EventType.MouseDown, ToVector2(at), 0)))
+                {
+                    var info = _menuInfoCtor.Invoke(new object[] { trigger });
+                    foreach (var a in menu.MenuItems().OfType<DropdownMenuAction>())
+                        _updateActionStatus.Invoke(a, new[] { info });
+                }
+            }
+            else
+            {
+                menu = new DropdownMenu();
+                using (var trigger = PointerDownEvent.GetPooled(Img(EventType.MouseDown, ToVector2(at), 1)))
+                {
+                    Send(el, ContextualMenuPopulateEvent.GetPooled(trigger, menu, el, null));
+                    var info = _menuInfoCtor.Invoke(new object[] { trigger });
+                    foreach (var a in menu.MenuItems().OfType<DropdownMenuAction>())
+                        _updateActionStatus.Invoke(a, new[] { info });
+                }
             }
 
             var actions = menu.MenuItems().OfType<DropdownMenuAction>().ToList();
@@ -816,6 +845,8 @@ namespace HeBtcd.EditorSimulator
                     break;
                 }
             }
+
+            UpdateHoverChain(root, null, Vector2.zero, EventModifiers.None);
 
             var evidence = new InteractionEvidence(
                 req,
@@ -962,6 +993,67 @@ namespace HeBtcd.EditorSimulator
             return SimulatorResponse.Ok(builder.BuildDictionary(), ReadSessionState(root));
         }
 
+        SimulatorResponse ExecuteResize(VisualElement root, ResizeRequest req)
+        {
+            var cur = Window.position;
+            Window.position = new Rect(req.X ?? cur.x, req.Y ?? cur.y, req.Width, req.Height);
+            var parent = _windowParentField?.GetValue(Window);
+            if (parent != null) _viewRepaintImmediately?.Invoke(parent, null);
+            var geom = _recorder.ReadGeometry(Window);
+            var data = new JsonObjectBuilder()
+                .Set("windowRect", geom.WindowRect.ToJson())
+                .Set("viewRect", geom.ViewRect.ToJson())
+                .BuildDictionary();
+            return SimulatorResponse.Ok(data, ReadSessionState(root));
+        }
+
+        SimulatorResponse ExecuteFocus(VisualElement root, FocusRequest req, SessionState sessionBefore)
+        {
+            if (!TryResolveElement(root, req.At, out var el, out var addrRefusal))
+                return SimulatorResponse.Refused(addrRefusal, sessionBefore);
+
+            Window.Focus();
+            if (el.focusable) el.Focus();
+            var focused = el.panel?.focusController?.focusedElement == el;
+            var data = new JsonObjectBuilder()
+                .Set("at", Address(root, el))
+                .Set("focused", focused)
+                .BuildDictionary();
+            return SimulatorResponse.Ok(data, ReadSessionState(root));
+        }
+
+        void UpdateHoverChain(VisualElement root, VisualElement leaf, Vector2 at, EventModifiers mods)
+        {
+            var next = new List<VisualElement>();
+            var nextSet = new HashSet<VisualElement>();
+            if (leaf != null && leaf.panel != null)
+            {
+                for (var v = leaf; v != null; v = v.hierarchy.parent)
+                {
+                    if (nextSet.Add(v)) next.Add(v);
+                    if (v == root) break;
+                }
+            }
+
+            var prevSet = new HashSet<VisualElement>(_hoveredChain);
+            for (var i = 0; i < _hoveredChain.Count; i++)
+            {
+                var prevEl = _hoveredChain[i];
+                if (prevEl != null && prevEl.panel != null && !nextSet.Contains(prevEl))
+                    Send(prevEl, PointerLeaveEvent.GetPooled(Img(EventType.MouseLeaveWindow, at, 0, 1, mods)));
+            }
+
+            for (var i = next.Count - 1; i >= 0; i--)
+            {
+                var nextEl = next[i];
+                if (nextEl != null && nextEl.panel != null && !prevSet.Contains(nextEl))
+                    Send(nextEl, PointerEnterEvent.GetPooled(Img(EventType.MouseEnterWindow, at, 0, 1, mods)));
+            }
+
+            _hoveredChain.Clear();
+            _hoveredChain.AddRange(next);
+        }
+
         bool Gate(
             VisualElement root,
             VisualElement element,
@@ -1083,6 +1175,19 @@ namespace HeBtcd.EditorSimulator
                 : null;
             var focused = e.panel?.focusController?.focusedElement == e;
             var value = ReadElementValue(e);
+            string imageName = null;
+            if (e is Image img && img.image != null)
+                imageName = img.image.name;
+            else if (style != null && style.backgroundImage.texture != null)
+                imageName = style.backgroundImage.texture.name;
+
+            bool? textTruncated = null;
+            if (e is TextElement te && !string.IsNullOrEmpty(te.text) && te.contentRect.width > 0f)
+            {
+                var measured = te.MeasureTextSize(te.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined);
+                if (!float.IsNaN(measured.x) && !float.IsInfinity(measured.x))
+                    textTruncated = measured.x > te.contentRect.width + 0.5f;
+            }
 
             return new ElementFact(
                 at: Address(root, e),
@@ -1102,7 +1207,9 @@ namespace HeBtcd.EditorSimulator
                 bindingPath: bindingPath,
                 value: value,
                 data: userData,
-                drag: carried);
+                drag: carried,
+                image: imageName,
+                textTruncated: textTruncated);
         }
 
         static JsonValue ReadElementValue(VisualElement e)

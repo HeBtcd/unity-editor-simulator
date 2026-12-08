@@ -146,7 +146,9 @@
             },
             { "type": "null" }
           ]
-        }
+        },
+        "image": { "type": ["string", "null"] },
+        "textTruncated": { "type": "boolean" }
       },
       "additionalProperties": false
     },
@@ -448,6 +450,29 @@
       },
       "additionalProperties": false
     },
+    "ResizeRequest": {
+      "type": "object",
+      "required": ["op", "width", "height"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "resize" },
+        "width": { "type": "number", "exclusiveMinimum": 0 },
+        "height": { "type": "number", "exclusiveMinimum": 0 },
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "FocusRequest": {
+      "type": "object",
+      "required": ["op", "at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "focus" },
+        "at": { "$ref": "#/$defs/Address" }
+      },
+      "additionalProperties": false
+    },
     "Request": {
       "oneOf": [
         { "$ref": "#/$defs/FindRequest" },
@@ -465,7 +490,9 @@
         { "$ref": "#/$defs/RecordStartRequest" },
         { "$ref": "#/$defs/RecordSettleRequest" },
         { "$ref": "#/$defs/RecordStopRequest" },
-        { "$ref": "#/$defs/SnapshotRequest" }
+        { "$ref": "#/$defs/SnapshotRequest" },
+        { "$ref": "#/$defs/ResizeRequest" },
+        { "$ref": "#/$defs/FocusRequest" }
       ]
     },
     "OkResponse": {
@@ -476,7 +503,8 @@
         "status": { "const": "ok" },
         "data": { "type": "object" },
         "session": { "$ref": "#/$defs/SessionState" },
-        "tick": { "type": "integer", "minimum": 0 }
+        "tick": { "type": "integer", "minimum": 0 },
+        "elapsedMs": { "type": "number", "minimum": 0 }
       },
       "additionalProperties": false
     },
@@ -488,7 +516,8 @@
         "status": { "const": "refused" },
         "refused": { "$ref": "#/$defs/GateRefusal" },
         "session": { "$ref": "#/$defs/SessionState" },
-        "tick": { "type": "integer", "minimum": 0 }
+        "tick": { "type": "integer", "minimum": 0 },
+        "elapsedMs": { "type": "number", "minimum": 0 }
       },
       "additionalProperties": false
     },

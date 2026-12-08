@@ -214,7 +214,8 @@ namespace HeBtcd.EditorSimulator
             else
                 stamped = response;
 
-            var walkTick = new WalkTick(tickId, req.RawJson, stamped.ToJson(), capture.Frame, capture.Geometry);
+            var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var walkTick = new WalkTick(tickId, req.RawJson, stamped.ToJson(), capture.Frame, capture.Geometry, ts);
             File.AppendAllText(Path.Combine(_dir, "walk.jsonl"), walkTick.ToCanonicalJson() + "\n", _utf8NoBom);
             return stamped;
         }

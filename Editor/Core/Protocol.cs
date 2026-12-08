@@ -20,7 +20,9 @@ namespace HeBtcd.EditorSimulator.Core
         RecordStart,
         RecordSettle,
         RecordStop,
-        Snapshot
+        Snapshot,
+        Resize,
+        Focus
     }
 
     public enum EventKind
@@ -301,6 +303,34 @@ namespace HeBtcd.EditorSimulator.Core
         }
     }
 
+    public sealed class ResizeRequest : SimulatorRequest
+    {
+        public float Width { get; }
+        public float Height { get; }
+        public float? X { get; }
+        public float? Y { get; }
+
+        public ResizeRequest(JsonValue id, JsonValue rawJson, float width, float height, float? x, float? y)
+            : base(RequestOp.Resize, "resize", id, rawJson)
+        {
+            Width = width;
+            Height = height;
+            X = x;
+            Y = y;
+        }
+    }
+
+    public sealed class FocusRequest : SimulatorRequest
+    {
+        public ElementAddress At { get; }
+
+        public FocusRequest(JsonValue id, JsonValue rawJson, ElementAddress at)
+            : base(RequestOp.Focus, "focus", id, rawJson)
+        {
+            At = at;
+        }
+    }
+
     public static class Protocol
     {
         static readonly HashSet<string> FindFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "cls", "type", "name", "data", "under" };
@@ -314,6 +344,8 @@ namespace HeBtcd.EditorSimulator.Core
         static readonly HashSet<string> NoArgFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op" };
         static readonly HashSet<string> RecordStartFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "dir" };
         static readonly HashSet<string> SnapshotFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "path", "includeElements" };
+        static readonly HashSet<string> ResizeFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "width", "height", "x", "y" };
+        static readonly HashSet<string> FocusFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "at" };
 
         static readonly HashSet<string> EventClickFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "at", "type", "point", "localPoint", "mods", "button", "clickCount" };
         static readonly HashSet<string> EventDownUpFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "at", "type", "point", "localPoint", "mods", "button" };
@@ -335,6 +367,8 @@ namespace HeBtcd.EditorSimulator.Core
                 case RequestOp.Hierarchy:
                 case RequestOp.Project:
                 case RequestOp.Release:
+                case RequestOp.Resize:
+                case RequestOp.Focus:
                     return true;
                 default:
                     return false;
@@ -387,6 +421,8 @@ namespace HeBtcd.EditorSimulator.Core
                 case "record.settle": return ParseNoArg(obj, id, root, RequestOp.RecordSettle);
                 case "record.stop": return ParseNoArg(obj, id, root, RequestOp.RecordStop);
                 case "snapshot": return ParseSnapshot(obj, id, root);
+                case "resize": return ParseResize(obj, id, root);
+                case "focus": return ParseFocus(obj, id, root);
                 default:
                     return ParseResult<SimulatorRequest>.Fail("unknown_op", "/op", "Unknown op '" + opVal.StringValue + "'.");
             }
@@ -595,6 +631,71 @@ namespace HeBtcd.EditorSimulator.Core
             if (!TryGetOptionalNonEmptyString(obj, "path", out var path, out err)) return err;
             if (!TryGetOptionalBool(obj, "includeElements", false, out var includeElements, out err)) return err;
             return ParseResult<SimulatorRequest>.Ok(new SnapshotRequest(id, root, path, includeElements));
+        }
+
+        static ParseResult<SimulatorRequest> ParseResize(IReadOnlyDictionary<string, JsonValue> obj, JsonValue id, JsonValue root)
+        {
+            var err = RejectUnknownFields(obj, ResizeFields);
+            if (err != null) return err;
+            if (!TryGetRequiredPositiveFloat(obj, "width", out var width, out err)) return err;
+            if (!TryGetRequiredPositiveFloat(obj, "height", out var height, out err)) return err;
+            if (!TryGetOptionalNullableFloat(obj, "x", out var x, out err)) return err;
+            if (!TryGetOptionalNullableFloat(obj, "y", out var y, out err)) return err;
+            return ParseResult<SimulatorRequest>.Ok(new ResizeRequest(id, root, width, height, x, y));
+        }
+
+        static ParseResult<SimulatorRequest> ParseFocus(IReadOnlyDictionary<string, JsonValue> obj, JsonValue id, JsonValue root)
+        {
+            var err = RejectUnknownFields(obj, FocusFields);
+            if (err != null) return err;
+            if (!TryGetRequiredAddress(obj, "at", out var at, out err)) return err;
+            return ParseResult<SimulatorRequest>.Ok(new FocusRequest(id, root, at));
+        }
+
+        static bool TryGetRequiredPositiveFloat(IReadOnlyDictionary<string, JsonValue> obj, string field, out float value, out ParseResult<SimulatorRequest> err)
+        {
+            if (!obj.TryGetValue(field, out var raw) || raw.Kind != JsonKind.Number)
+            {
+                value = 0f;
+                err = ParseResult<SimulatorRequest>.Fail("invalid_number", "/" + field, "Required field '" + field + "' must be a positive finite number.");
+                return false;
+            }
+            var f = (float)raw.NumberValue;
+            if (float.IsNaN(f) || float.IsInfinity(f) || f <= 0f)
+            {
+                value = 0f;
+                err = ParseResult<SimulatorRequest>.Fail("invalid_dimension", "/" + field, "Required field '" + field + "' must be finite and > 0.");
+                return false;
+            }
+            value = f;
+            err = null;
+            return true;
+        }
+
+        static bool TryGetOptionalNullableFloat(IReadOnlyDictionary<string, JsonValue> obj, string field, out float? value, out ParseResult<SimulatorRequest> err)
+        {
+            if (!obj.TryGetValue(field, out var raw))
+            {
+                value = null;
+                err = null;
+                return true;
+            }
+            if (raw.Kind != JsonKind.Number)
+            {
+                value = null;
+                err = ParseResult<SimulatorRequest>.Fail("invalid_number", "/" + field, "Field '" + field + "' must be a finite number.");
+                return false;
+            }
+            var f = (float)raw.NumberValue;
+            if (float.IsNaN(f) || float.IsInfinity(f))
+            {
+                value = null;
+                err = ParseResult<SimulatorRequest>.Fail("non_finite_number", "/" + field, "Field '" + field + "' must be finite.");
+                return false;
+            }
+            value = f;
+            err = null;
+            return true;
         }
 
         static bool TryGetRequiredNonEmptyString(IReadOnlyDictionary<string, JsonValue> obj, string field, out string value, out ParseResult<SimulatorRequest> err)
