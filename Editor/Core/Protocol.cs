@@ -22,7 +22,16 @@ namespace HeBtcd.EditorSimulator.Core
         RecordStop,
         Snapshot,
         Resize,
-        Focus
+        Focus,
+        Settle,
+        Lifecycle
+    }
+
+    public enum LifecycleAction
+    {
+        SaveChanges,
+        CloseWindow,
+        Exit
     }
 
     public enum EventKind
@@ -331,6 +340,46 @@ namespace HeBtcd.EditorSimulator.Core
         }
     }
 
+    public sealed class SettleRequest : SimulatorRequest
+    {
+        public double TimeoutMs { get; }
+        public double MinMs { get; }
+        public int QuietFrames { get; }
+        public double HitchThresholdMs { get; }
+        public IReadOnlyList<string> Watch { get; }
+        public IReadOnlyList<string> WatchData { get; }
+
+        public SettleRequest(
+            JsonValue id,
+            JsonValue rawJson,
+            double timeoutMs,
+            double minMs,
+            int quietFrames,
+            double hitchThresholdMs,
+            IReadOnlyList<string> watch,
+            IReadOnlyList<string> watchData)
+            : base(RequestOp.Settle, "settle", id, rawJson)
+        {
+            TimeoutMs = timeoutMs;
+            MinMs = minMs;
+            QuietFrames = quietFrames;
+            HitchThresholdMs = hitchThresholdMs;
+            Watch = watch;
+            WatchData = watchData;
+        }
+    }
+
+    public sealed class LifecycleRequest : SimulatorRequest
+    {
+        public LifecycleAction Action { get; }
+
+        public LifecycleRequest(JsonValue id, JsonValue rawJson, LifecycleAction action)
+            : base(RequestOp.Lifecycle, "lifecycle", id, rawJson)
+        {
+            Action = action;
+        }
+    }
+
     public static class Protocol
     {
         static readonly HashSet<string> FindFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "cls", "type", "name", "data", "under" };
@@ -346,6 +395,8 @@ namespace HeBtcd.EditorSimulator.Core
         static readonly HashSet<string> SnapshotFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "path", "includeElements" };
         static readonly HashSet<string> ResizeFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "width", "height", "x", "y" };
         static readonly HashSet<string> FocusFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "at" };
+        static readonly HashSet<string> SettleFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "timeoutMs", "minMs", "quietFrames", "hitchThresholdMs", "watch", "watchData" };
+        static readonly HashSet<string> LifecycleFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "action" };
 
         static readonly HashSet<string> EventClickFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "at", "type", "point", "localPoint", "mods", "button", "clickCount" };
         static readonly HashSet<string> EventDownUpFields = new HashSet<string>(StringComparer.Ordinal) { "id", "op", "at", "type", "point", "localPoint", "mods", "button" };
@@ -423,6 +474,8 @@ namespace HeBtcd.EditorSimulator.Core
                 case "snapshot": return ParseSnapshot(obj, id, root);
                 case "resize": return ParseResize(obj, id, root);
                 case "focus": return ParseFocus(obj, id, root);
+                case "settle": return ParseSettle(obj, id, root);
+                case "lifecycle": return ParseLifecycle(obj, id, root);
                 default:
                     return ParseResult<SimulatorRequest>.Fail("unknown_op", "/op", "Unknown op '" + opVal.StringValue + "'.");
             }
@@ -650,6 +703,70 @@ namespace HeBtcd.EditorSimulator.Core
             if (err != null) return err;
             if (!TryGetRequiredAddress(obj, "at", out var at, out err)) return err;
             return ParseResult<SimulatorRequest>.Ok(new FocusRequest(id, root, at));
+        }
+
+        static ParseResult<SimulatorRequest> ParseSettle(IReadOnlyDictionary<string, JsonValue> obj, JsonValue id, JsonValue root)
+        {
+            var err = RejectUnknownFields(obj, SettleFields);
+            if (err != null) return err;
+            if (!TryGetOptionalDouble(obj, "timeoutMs", 2000.0, exclusiveMin: true, 0.0, out var timeoutMs, out err)) return err;
+            if (!TryGetOptionalDouble(obj, "minMs", 0.0, exclusiveMin: false, 0.0, out var minMs, out err)) return err;
+            if (minMs > timeoutMs)
+                return ParseResult<SimulatorRequest>.Fail("out_of_range", "/minMs", "Field 'minMs' cannot exceed 'timeoutMs'.");
+            if (!TryGetOptionalInt(obj, "quietFrames", 1, 1000, 3, out var quietFrames, out err)) return err;
+            if (!TryGetOptionalDouble(obj, "hitchThresholdMs", 50.0, exclusiveMin: true, 0.0, out var hitchThresholdMs, out err)) return err;
+            if (!TryGetOptionalStringArray(obj, "watch", true, out var watch, out err)) return err;
+            if (!TryGetOptionalStringArray(obj, "watchData", true, out var watchData, out err)) return err;
+            return ParseResult<SimulatorRequest>.Ok(new SettleRequest(id, root, timeoutMs, minMs, quietFrames, hitchThresholdMs, watch, watchData));
+        }
+
+        static ParseResult<SimulatorRequest> ParseLifecycle(IReadOnlyDictionary<string, JsonValue> obj, JsonValue id, JsonValue root)
+        {
+            var err = RejectUnknownFields(obj, LifecycleFields);
+            if (err != null) return err;
+            if (!TryGetRequiredNonEmptyString(obj, "action", out var rawAction, out err)) return err;
+            LifecycleAction action;
+            switch (rawAction)
+            {
+                case "save_changes": action = LifecycleAction.SaveChanges; break;
+                case "close_window": action = LifecycleAction.CloseWindow; break;
+                case "exit": action = LifecycleAction.Exit; break;
+                default:
+                    return ParseResult<SimulatorRequest>.Fail("invalid_action", "/action", "Unsupported lifecycle action '" + rawAction + "'.");
+            }
+            return ParseResult<SimulatorRequest>.Ok(new LifecycleRequest(id, root, action));
+        }
+
+        static bool TryGetOptionalDouble(IReadOnlyDictionary<string, JsonValue> obj, string field, double defaultValue, bool exclusiveMin, double min, out double value, out ParseResult<SimulatorRequest> err)
+        {
+            if (!obj.TryGetValue(field, out var raw))
+            {
+                value = defaultValue;
+                err = null;
+                return true;
+            }
+            if (raw.Kind != JsonKind.Number)
+            {
+                value = 0.0;
+                err = ParseResult<SimulatorRequest>.Fail("invalid_number", "/" + field, "Field '" + field + "' must be a finite number.");
+                return false;
+            }
+            var d = raw.NumberValue;
+            if (double.IsNaN(d) || double.IsInfinity(d))
+            {
+                value = 0.0;
+                err = ParseResult<SimulatorRequest>.Fail("non_finite_number", "/" + field, "Field '" + field + "' must be finite.");
+                return false;
+            }
+            if (exclusiveMin ? d <= min : d < min)
+            {
+                value = 0.0;
+                err = ParseResult<SimulatorRequest>.Fail("out_of_range", "/" + field, "Field '" + field + "' is out of range.");
+                return false;
+            }
+            value = d;
+            err = null;
+            return true;
         }
 
         static bool TryGetRequiredPositiveFloat(IReadOnlyDictionary<string, JsonValue> obj, string field, out float value, out ParseResult<SimulatorRequest> err)

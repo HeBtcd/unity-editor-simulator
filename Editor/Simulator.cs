@@ -219,6 +219,10 @@ namespace HeBtcd.EditorSimulator
                     return ExecuteResize(root, (ResizeRequest)request);
                 case RequestOp.Focus:
                     return ExecuteFocus(root, (FocusRequest)request, sessionBefore);
+                case RequestOp.Settle:
+                    return ExecuteSettleSync(root, (SettleRequest)request);
+                case RequestOp.Lifecycle:
+                    return ExecuteLifecycle(root, (LifecycleRequest)request);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(request), "Unsupported op: " + request.Op);
             }
@@ -1020,6 +1024,125 @@ namespace HeBtcd.EditorSimulator
                 .Set("focused", focused)
                 .BuildDictionary();
             return SimulatorResponse.Ok(data, ReadSessionState(root));
+        }
+
+        SimulatorResponse ExecuteSettleSync(VisualElement root, SettleRequest req)
+        {
+            var watched = new JsonObjectBuilder();
+            for (var i = 0; i < req.Watch.Count; i++)
+            {
+                var name = req.Watch[i];
+                var ok = TrySampleWatchElement(name, out var vis, out var rect);
+                watched.Set(name, new JsonObjectBuilder()
+                    .Set("found", ok)
+                    .Set("seenVisibleFrames", vis ? 1 : 0)
+                    .Set("visibleMs", 0.0)
+                    .Set("transitions", 0)
+                    .Set("maxPosShiftPx", 0.0)
+                    .Set("currentlyVisible", vis)
+                    .Set("rect", ok ? rect.ToJson() : JsonValue.Null)
+                    .Build());
+            }
+
+            var watchedData = new JsonObjectBuilder();
+            for (var i = 0; i < req.WatchData.Count; i++)
+            {
+                var name = req.WatchData[i];
+                var ok = TrySampleWatchData(name, out _, out var val);
+                watchedData.Set(name, new JsonObjectBuilder()
+                    .Set("found", ok)
+                    .Set("changes", 0)
+                    .Set("bounces", 0)
+                    .Set("final", val)
+                    .Build());
+            }
+
+            var data = new JsonObjectBuilder()
+                .Set("frames", 0)
+                .Set("elapsedMs", 0.0)
+                .Set("maxFrameDtMs", 0.0)
+                .Set("p95FrameDtMs", 0.0)
+                .Set("hitchCount", 0)
+                .Set("timedOut", false)
+                .Set("errorCount", 0)
+                .Set("warningCount", 0)
+                .Set("errors", JsonValue.FromArray(Array.Empty<JsonValue>()))
+                .Set("warnings", JsonValue.FromArray(Array.Empty<JsonValue>()))
+                .Set("watched", watched.Build())
+                .Set("watchedData", watchedData.Build())
+                .BuildDictionary();
+            return SimulatorResponse.Ok(data, ReadSessionState(root));
+        }
+
+        SimulatorResponse ExecuteLifecycle(VisualElement root, LifecycleRequest req)
+        {
+            string actionName;
+            switch (req.Action)
+            {
+                case LifecycleAction.SaveChanges:
+                    actionName = "save_changes";
+                    Window.SaveChanges();
+                    break;
+                case LifecycleAction.CloseWindow:
+                    actionName = "close_window";
+                    Window.Close();
+                    break;
+                case LifecycleAction.Exit:
+                    actionName = "exit";
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(req), "Unsupported lifecycle action: " + req.Action);
+            }
+
+            var data = new JsonObjectBuilder()
+                .Set("action", actionName)
+                .BuildDictionary();
+            return SimulatorResponse.Ok(data, Window != null && Window.rootVisualElement != null ? ReadSessionState(Window.rootVisualElement) : SessionState.Empty);
+        }
+
+        internal bool TrySampleWatchElement(string name, out bool visible, out RectF rect)
+        {
+            visible = false;
+            rect = default(RectF);
+            var root = Window?.rootVisualElement;
+            if (root == null || string.IsNullOrEmpty(name)) return false;
+
+            var el = root.Q<VisualElement>(name);
+            if (el == null) return false;
+
+            var rawBound = ToRectF(el.worldBound);
+            rect = rawBound.IsFinite ? rawBound : new RectF(0f, 0f, 0f, 0f);
+            var vis = !rect.IsEmpty;
+            if (vis)
+            {
+                for (var v = el; v != null; v = v.hierarchy.parent)
+                {
+                    var st = v.resolvedStyle;
+                    if (!v.visible || (st != null && (st.display == DisplayStyle.None || st.opacity <= 0f)))
+                    {
+                        vis = false;
+                        break;
+                    }
+                    if (v == root) break;
+                }
+            }
+            visible = vis;
+            return true;
+        }
+
+        internal bool TrySampleWatchData(string name, out string canonicalJson, out JsonValue dataVal)
+        {
+            var root = Window?.rootVisualElement;
+            var el = root != null && !string.IsNullOrEmpty(name) ? root.Q<VisualElement>(name) : null;
+            if (el == null)
+            {
+                dataVal = JsonValue.Null;
+                canonicalJson = "null";
+                return false;
+            }
+            dataVal = ReadData(el.userData) ?? JsonValue.Null;
+            canonicalJson = CanonicalJson.Write(dataVal);
+            return true;
         }
 
         void UpdateHoverChain(VisualElement root, VisualElement leaf, Vector2 at, EventModifiers mods)

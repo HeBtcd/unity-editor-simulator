@@ -109,6 +109,8 @@ namespace HeBtcd.EditorSimulator.CoreE2E
                 Tuple.Create("{\"op\":\"snapshot\",\"path\":\"snapshot.png\",\"includeElements\":true}", RequestOp.Snapshot),
                 Tuple.Create("{\"op\":\"resize\",\"width\":640,\"height\":480}", RequestOp.Resize),
                 Tuple.Create("{\"op\":\"focus\",\"at\":\"\"}", RequestOp.Focus),
+                Tuple.Create("{\"op\":\"settle\"}", RequestOp.Settle),
+                Tuple.Create("{\"op\":\"lifecycle\",\"action\":\"exit\"}", RequestOp.Lifecycle),
             };
 
             for (var i = 0; i < cases.Length; i++)
@@ -117,6 +119,27 @@ namespace HeBtcd.EditorSimulator.CoreE2E
                 Check(parsed.IsOk, "parse op " + cases[i].Item2 + ": " + parsed.ErrorMessage);
                 Equal(cases[i].Item2, parsed.Value.Op, "op kind " + i);
             }
+
+            var settleParsed = Protocol.ParseRequest("{\"op\":\"settle\",\"timeoutMs\":1500,\"minMs\":300,\"quietFrames\":4,\"hitchThresholdMs\":40,\"watch\":[\"spin\"],\"watchData\":[\"root\"]}");
+            Check(settleParsed.IsOk, "settle full parse");
+            var settleReq = (SettleRequest)settleParsed.Value;
+            Equal(1500.0, settleReq.TimeoutMs, "settle timeoutMs");
+            Equal(300.0, settleReq.MinMs, "settle minMs");
+            Equal(4, settleReq.QuietFrames, "settle quietFrames");
+            Equal(40.0, settleReq.HitchThresholdMs, "settle hitchThresholdMs");
+            Equal(1, settleReq.Watch.Count, "settle watch count");
+            Equal("spin", settleReq.Watch[0], "settle watch item");
+            Equal("root", settleReq.WatchData[0], "settle watchData item");
+
+            Check(!Protocol.ParseRequest("{\"op\":\"settle\",\"minMs\":500,\"timeoutMs\":100}").IsOk, "settle minMs > timeoutMs rejected");
+            Check(!Protocol.ParseRequest("{\"op\":\"settle\",\"quietFrames\":0}").IsOk, "settle quietFrames < 1 rejected");
+            Check(!Protocol.ParseRequest("{\"op\":\"settle\",\"watch\":[\"\"]}").IsOk, "settle empty watch item rejected");
+            Check(!Protocol.ParseRequest("{\"op\":\"lifecycle\",\"action\":\"bogus\"}").IsOk, "invalid lifecycle action rejected");
+
+            var lcSave = Protocol.ParseRequest("{\"op\":\"lifecycle\",\"action\":\"save_changes\"}");
+            Check(lcSave.IsOk && ((LifecycleRequest)lcSave.Value).Action == LifecycleAction.SaveChanges, "lifecycle save_changes");
+            var lcClose = Protocol.ParseRequest("{\"op\":\"lifecycle\",\"action\":\"close_window\"}");
+            Check(lcClose.IsOk && ((LifecycleRequest)lcClose.Value).Action == LifecycleAction.CloseWindow, "lifecycle close_window");
 
             var click = Protocol.ParseRequest("{\"id\":\"click-1\",\"op\":\"event\",\"at\":\"0.1\",\"type\":\"click\",\"point\":[20,30],\"mods\":[\"ctrl\",\"shift\"],\"button\":1,\"clickCount\":2}");
             Check(click.IsOk, "click parse");

@@ -473,6 +473,37 @@
       },
       "additionalProperties": false
     },
+    "SettleRequest": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "settle" },
+        "timeoutMs": { "type": "number", "exclusiveMinimum": 0 },
+        "minMs": { "type": "number", "minimum": 0 },
+        "quietFrames": { "type": "integer", "minimum": 1 },
+        "hitchThresholdMs": { "type": "number", "exclusiveMinimum": 0 },
+        "watch": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "watchData": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LifecycleRequest": {
+      "type": "object",
+      "required": ["op", "action"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "op": { "const": "lifecycle" },
+        "action": { "type": "string", "enum": ["save_changes", "close_window", "exit"] }
+      },
+      "additionalProperties": false
+    },
     "Request": {
       "oneOf": [
         { "$ref": "#/$defs/FindRequest" },
@@ -492,7 +523,9 @@
         { "$ref": "#/$defs/RecordStopRequest" },
         { "$ref": "#/$defs/SnapshotRequest" },
         { "$ref": "#/$defs/ResizeRequest" },
-        { "$ref": "#/$defs/FocusRequest" }
+        { "$ref": "#/$defs/FocusRequest" },
+        { "$ref": "#/$defs/SettleRequest" },
+        { "$ref": "#/$defs/LifecycleRequest" }
       ]
     },
     "OkResponse": {
