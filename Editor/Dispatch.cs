@@ -55,11 +55,26 @@ namespace HeBtcd.EditorSimulator
                             ? new object[] { ev, trickle ? PropagationPhase.TrickleDown : PropagationPhase.BubbleUp }
                             : new object[] { ev });
                     }
+                    if (!trickle && ve == at && !ev.isPropagationStopped &&
+                        (ev is DragUpdatedEvent || ev is DragPerformEvent || ev is DragLeaveEvent))
+                    {
+                        var atTarget = ve.GetType().GetMethod("ExecuteDefaultActionAtTarget", Inner)
+                            ?? ve.GetType().GetMethod("HandleEventBubbleUp", Inner);
+                        atTarget?.Invoke(ve, new object[] { ev });
+                    }
+
                 }
             }
 
             Pass(Enumerable.Reverse(chain), true);
             Pass(chain, false);
+            if (!ev.isPropagationStopped &&
+                (ev is DragUpdatedEvent || ev is DragPerformEvent || ev is DragLeaveEvent))
+            {
+                CurrentTargetSetter.Invoke(ev, new object[] { at });
+                var defaultAction = at.GetType().GetMethod("ExecuteDefaultAction", Inner);
+                defaultAction?.Invoke(at, new object[] { ev });
+            }
         }
 
         static List<object> Callbacks(VisualElement ve, bool trickle)
