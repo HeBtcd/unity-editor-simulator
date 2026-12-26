@@ -1,31 +1,27 @@
 # unity-editor-simulator
 
-Unity UPM package `com.hebtcd.editor-simulator` (Unity 2022.3+) for driving a live `EditorWindow` UI Toolkit tree from code or a durable file channel. Inputs are real editor gestures (non-sandboxed).
+[English](README.md) / [简体中文](README.zh-CN.md)
 
-## Structure
+Unity 2022.3+ package that drives live UI Toolkit `EditorWindow` trees from C# or a JSONL channel and reports why refused gestures failed.
 
-- `Editor/Core/` (Unity-independent pure kernel):
-  - `CanonicalJson.cs`: sorted-key JSON parser/writer (rejects duplicate keys and non-finite numbers; normalizes `-0` to `0`).
-  - `Model.cs`: `Vec2F`, `RectF`, dotted `ElementAddress`, `InputModifiers`, `SessionState`, `GateRefusal`, `ElementFact`, `SimulatorResponse` (`ok` | `refused` | `parse_error` | `runtime_error`).
-  - `Protocol.cs`: closed 16-op boundary parser (`find`, `items`, `scroll`, `pick`, `select`, `carry`, `event`, `menu`, `hierarchy`, `project`, `release`, `repaint`, `record.start`, `record.settle`, `record.stop`, `snapshot`) and 10 event types (`click`, `down`, `up`, `key`, `text`, `wheel`, `hover`, `move`, `dragupdated`, `dragperform`).
-  - `GateMath.cs`: visibility/clipping/hit/focus/session-exclusivity laws.
-  - `Interaction.cs`: reified effect kernel (`Kernel.Decide*` -> `AnswerDecision` | `RefusalDecision` | `AdmitDecision(SimulatorEffect[])`).
-  - `ChannelLog.cs`: strict UTF-8 newline framing and idempotent `ChannelCursor` (`version:1`, `byteOffset`, `processedIds`).
-- `Editor/` (Unity shell):
-  - `Simulator.cs`: `EditorSimulatorSession` binding an `EditorWindow`, executing kernel decisions via `VisualElement.SendEvent`, `GUIView.SendEvent`, `PointerDeviceState`, and `DragAndDrop`.
-  - `Dispatch.cs`: drag event trickle-down/bubble-up dispatch via reflection.
-  - `Channel.cs`: `FileChannel` polling `in.jsonl`, appending `out.jsonl`, atomically updating `cursor.json`.
-  - `Recorder.cs`: `WalkRecorder` writing `walk.jsonl` (`unity-editor-simulator.walk`) and `frames/NNNNNN.png` via `GUIView.GrabPixels`.
-- `contracts/`: closed JSON Schemas `simulator.schema.json` and `walk.schema.json`.
-- `Samples~/DrivableWindow/`: copyable `EditorWindow` + `FileChannel` bootstrap and smoke tests.
+* Finds controls by `name`, checks clipping, hit-testing, and focus in [`GateMath.cs`](Editor/Core/GateMath.cs), and runs events via [`Simulator.cs`](Editor/Simulator.cs)
+* Serves external clients over [`Channel.cs`](Editor/Channel.cs) (`in.jsonl`/`out.jsonl`) per [`simulator.schema.json`](contracts/simulator.schema.json)
+* Records `walk.jsonl` and PNG frames in [`Recorder.cs`](Editor/Recorder.cs) ([`walk.schema.json`](contracts/walk.schema.json)) for [`stylus`](https://github.com/HeBtcd/stylus)
+* Includes .NET 8 `CoreE2E` tests and [DrivableWindow](Samples~/DrivableWindow/README.md) (CLI Unity needs `-batchmode`, not `-nographics`)
 
-## Verification
+## Getting Started
+
+Requires .NET 8 SDK for headless tests, or Unity 2022.3+ via [`package.json`](package.json):
 
 ```sh
 dotnet run --project dotnet-tests~/CoreE2E/CoreE2E.csproj
 dotnet run --project dotnet-tests~/CoreE2E/CoreE2E.csproj -- --emit-walk out/walkthrough
 ```
 
-- `dotnet-tests~/CoreE2E/CoreE2E.csproj`: headless CLI E2E contract floor over `Editor/Core/` (`CanonicalJson`, `Protocol`, `GateMath`, `Interaction`, `ChannelLog`) plus deterministic `walk.jsonl` and PNG frame emission for `stylus`.
-- `dotnet-tests~/UnityCompileCheck/UnityCompileCheck.csproj`: compiles `Editor/**/*.cs` against `netstandard2.1` and explicit `-p:UnityManagedDir` or `UNITY_MANAGED_DIR` DLLs (`TreatWarningsAsErrors=true`, `LangVersion=9.0`).
-- `Tests/Editor/SimulatorTests.cs` & `Samples~/DrivableWindow/Tests/Editor/DrivableSampleWindowSmokeTests.cs`: Unity Editor `[UnityTest]` E2E suites (run under Unity `-batchmode` without `-nographics`).
+```jsonl
+{"op":"find","name":"sample.increment"}
+{"op":"event","at":"<data.els[0].at>","type":"click"}
+{"op":"release"}
+```
+
+Tests: [smoke tests](Samples~/DrivableWindow/Tests/Editor/DrivableSampleWindowSmokeTests.cs), [compile check](dotnet-tests~/UnityCompileCheck/UnityCompileCheck.csproj). [MIT](LICENSE).
